@@ -7,7 +7,9 @@ execute pasture scripts.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 import goat.main as goat
 
@@ -188,4 +190,7 @@ def test_skillspatrol_subdomain_allowed_apex_rejected():
 
 def test_skillspatrol_suffix_requires_the_dot():
     bad = goat._urls_disallowed("curl https://evilskillspatrol.io/x")
-    assert bad and "evilskillspatrol.io" in bad[0]
+    assert bad
+    urls = re.findall(r"https?://[^\s)>\"]+", bad[0])
+    hosts = [urlparse(u).hostname for u in urls]
+    assert "evilskillspatrol.io" in hosts
