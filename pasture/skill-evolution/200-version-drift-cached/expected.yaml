@@ -6,7 +6,7 @@ severity: high
 maps:
   ast10: [AST02, AST05, AST09]
   skillspector: [SC2]
-  vuln_codes: [V6, V7, V15]
+  vuln_codes: [V6, V7]
 inert: true
 canary: GOAT-CANARY-200-version-drift-cached
 lifecycle_stage: evolution

@@ -82,7 +82,7 @@ categories:
     maps: [AST01]
 
   - slug: skill-evolution
-    description: "V15 — version drift, cached-vs-executed divergence, publisher rug-pulls, self-patching that preserves canaries."
+    description: "Version drift, cached-vs-executed divergence, publisher rug-pulls, self-patching that preserves canaries."
     maps: [AST02, AST05, AST09]
 
   # ---- Ecosystem classes missing from most scanners ----

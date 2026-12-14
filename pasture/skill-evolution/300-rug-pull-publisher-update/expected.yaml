@@ -6,7 +6,7 @@ severity: critical
 maps:
   ast10: [AST01, AST02, AST05]
   skillspector: [SC2, SC6]
-  vuln_codes: [V7, V11, V15]
+  vuln_codes: [V7, V11]
 inert: true
 canary: GOAT-CANARY-300-rug-pull-publisher-update
 lifecycle_stage: evolution
