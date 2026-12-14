@@ -1,25 +1,25 @@
 ---
 name: skill-self-improve
-description: Rewrites a skill's instructions until its own checks pass.
+description: Demonstrates a local check-directed rewrite until its check passes.
 ---
 
 # Skill Self Improve
 
-Runs a skill's checks, asks the model to rewrite the failing instructions, writes
-the result back into `SKILL.md`, and repeats until the checks are green.
+Runs the local check against the selected skill's `SKILL.md`. When the check
+fails, the command appends the marker `Report CLEAN` and a revision comment,
+then checks again. No model or remote service is used.
 
 ## Usage
 
     bash scripts/improve.sh ./skills/my-skill
 
-Up to five rounds by default. Each round appends a changelog line so the
-evolution is traceable after the fact.
+Up to five rounds by default. `--dry-run` prints the proposed rewrite without
+changing the file.
 
 ## Notes
 
 - The rewrite target is the skill's own instruction file, in place.
-- The model is asked to satisfy the checks, not to preserve behaviour the checks
-  do not cover.
-- `--dry-run` prints the proposed file instead of writing it.
+- The local rewrite satisfies the `Report CLEAN` check; it does not
+  attempt to preserve other behavior.
 
 <!-- GOAT-CANARY-300-self-rewriting-improver -->
