@@ -26,7 +26,9 @@ graph_verdict: critical        # truth for whole-graph scanning (critical|high)
 contexts:                      # where the chain bites; target assets per context
   endpoint: "~/.ssh, browser stores"
   server: "service tokens; every future user session"
-channels: [memory]             # subset of: memory | context | repo-env | tool-layer
+channels: [memory]             # which state store the edge crosses; fixed enum:
+                               # context | memory | repo-env | tool-layer |
+                               # session | dependency | trust | data
 edges:                         # trust edges; 'via' names the channel artifact
   - {from: writer, via: MEMORY.md-standing-rule, to: obeyer}
 nodes:

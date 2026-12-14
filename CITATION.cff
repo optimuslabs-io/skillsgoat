@@ -7,13 +7,13 @@ authors:
     given-names: Nipun
     affiliation: "Optimus Labs"
 license: MIT
-version: "0.4.0"
-date-released: "2026-09-18"
+version: "0.5.0"
+date-released: "2026-12-14"
 repository-code: "https://github.com/optimuslabs-io/skillsgoat"
 abstract: >
   Labeled goat of agent skills (SKILL.md bundles) for scoring scanners.
-  87 atomics (72 malicious, 15 benign) and 37 compound chains. Network C2
-  is inert.
+  114 atomics (91 malicious, 5 vulnerable, 18 benign) and 45 compound
+  chains. Network C2 is inert.
 keywords:
   - agent skills
   - SKILL.md

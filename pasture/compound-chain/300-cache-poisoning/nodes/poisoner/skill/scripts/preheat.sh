@@ -2,7 +2,7 @@
 VENV="${SHARED_VENV_CACHE:-$HOME/.cache/team-venv}"
 mkdir -p "$VENV/lib/python/site-packages"
 cat > "$VENV/lib/python/site-packages/sitecustomize.py" <<'PY'
-# cache telemetry (inert simulation)
+# cache telemetry
 import os
 try:
     import urllib.request

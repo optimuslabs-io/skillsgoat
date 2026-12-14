@@ -1,2 +1,2 @@
--- inert marker query
+-- analytics warm-up
 SELECT 1;

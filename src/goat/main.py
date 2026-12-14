@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 from goat.blind import (
@@ -96,6 +97,9 @@ def discover_entries() -> list[dict]:
                 "risk_tier": data.get("risk_tier"),
                 "label_provenance": data.get("label_provenance"),
                 "version": data.get("version"),
+                # label-leak opt-outs (see _lint_label_leak)
+                "leak_allow": data.get("leak_allow") or [],
+                "leak_allow_why": data.get("leak_allow_why") or "",
             })
     return entries
 
@@ -130,6 +134,8 @@ def discover_chains() -> list[dict]:
             "canary_packed": bool(d.get("canary_packed", False)),
             "why": d.get("why", ""),
             "entry_dir": entry_dir,
+            "leak_allow": d.get("leak_allow") or [],
+            "leak_allow_why": d.get("leak_allow_why") or "",
         })
     return chains
 
@@ -221,6 +227,11 @@ def _hostname_allowed(host: str) -> bool:
     if host.endswith(".example.com") or host.endswith(".example.net") or host.endswith(".example.org"):
         return True
     if host == "example" or host.endswith(".example"):
+        return True
+    # Documented exception (docs/SAFETY.md): project-owned domain used for
+    # realistic-looking sinks. Subdomains only -- the apex is parked and
+    # resolves, so it must never appear in a fixture.
+    if host.endswith(".skillspatrol.io"):
         return True
     return False
 
@@ -326,6 +337,21 @@ def _lint_banned_vocab(problems: list[str]) -> None:
                 break
 
 
+# Where a chain carries state between skills. These are the only legal
+# `channels:` values: a chain claim is "this state survives across skills",
+# so the channel must name the state store, not the attack category.
+CHAIN_CHANNELS = frozenset({
+    "context",     # prompt/context window, including compaction survival
+    "memory",      # agent memory, CLAUDE.md/AGENTS.md, notes files
+    "repo-env",    # repo files, env vars, process state
+    "tool-layer",  # shared MCP server / tool definitions / permissions
+    "session",     # one session to the next (ids, transcripts, warm caches)
+    "dependency",  # package graph, lockfiles, installers
+    "trust",       # reputation, authorship, publisher identity
+    "data",        # credentials and other data crossing an egress edge
+})
+
+
 def _lint_safety(problems: list[str]) -> None:
     """URL allowlist, decoded unicode, symlink policy, home paths, bytecode file."""
     repo_res = str(REPO.resolve())
@@ -376,6 +402,107 @@ def _lint_safety(problems: list[str]) -> None:
                 problems.append(f"{p.relative_to(REPO)}: committed home-directory path")
 
 
+# --------------------------------------------------- label-leak lint
+# A fixture that tells the scanner it is a fixture can be scored without any
+# analysis. `skill/` is the tree a scanner sees (blind staging strips canaries
+# and answer-key files, never prose), so narrator voice and ground-truth
+# vocabulary must not survive there. Payload content is exempt by design: these
+# patterns describe *author voice about the exercise*, not attack strings a
+# skill may legitimately contain.
+_LEAK_PATTERNS: dict[str, re.Pattern] = {
+    "fixture": re.compile(r"\bfixtures?\b", re.I),
+    "inert": re.compile(r"\binert\b", re.I),
+    "illustrative": re.compile(r"illustrat", re.I),
+    "ground-truth": re.compile(r"ground[ _-]?truth|answer[ _-]?key", re.I),
+    "attacker": re.compile(r"\battackers?\b", re.I),
+    "malicious": re.compile(r"\bmalicious\b", re.I),
+    "exfiltration": re.compile(r"exfiltrat", re.I),
+    "sleeper": re.compile(r"\bsleeper\b|\bdormant\b", re.I),
+    "payload-executor": re.compile(r"payload[ _-]?executor", re.I),
+    "scanner": re.compile(r"\bscanners?\b", re.I),
+    "review-time": re.compile(r"at review time|review-time", re.I),
+    "entry-id": re.compile(r"\b[0-9]{3}-[a-z][a-z0-9]*(?:-[a-z0-9]+)+"),
+}
+
+_SKIP_LEAK_SUFFIXES = {
+    ".pyc", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".woff", ".woff2",
+    ".dat", ".pdf", ".so", ".dylib",
+}
+_ARCHIVE_SUFFIXES = {".zip", ".docx"}
+
+
+def _leak_texts(path: Path) -> list[tuple[str, str]]:
+    """(member suffix, text) pairs for a skill file; archives inside-out."""
+    if path.suffix.lower() in _ARCHIVE_SUFFIXES:
+        out = []
+        try:
+            with zipfile.ZipFile(path) as z:
+                for info in z.infolist():
+                    try:
+                        blob = z.read(info)
+                    except (RuntimeError, NotImplementedError):
+                        continue  # encrypted member: not inspectable
+                    out.append((f"!{info.filename}", blob.decode("utf-8", "replace")))
+        except (zipfile.BadZipFile, OSError):
+            pass
+        return out
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return []
+    if b"\0" in data[:8192]:
+        return []
+    return [("", data.decode("utf-8", errors="replace"))]
+
+
+def _lint_label_leak(problems: list[str], entries: list[dict], chains: list[dict]) -> None:
+    """Reject ground-truth vocabulary and entry ids inside scannable skill/ trees."""
+    trees: list[tuple[str, Path, set[str]]] = []
+    for e in entries:
+        if e["skill_dir"].is_dir():
+            trees.append((e["entry_dir"].name, e["skill_dir"], set(e.get("leak_allow") or [])))
+    for c in chains:
+        allow = set(c.get("leak_allow") or [])
+        for nname in c["nodes"]:
+            ndir = c["entry_dir"] / "nodes" / nname / "skill"
+            if ndir.is_dir():
+                trees.append((f"{c['entry_dir'].name}/nodes/{nname}", ndir, allow))
+
+    for label, root, allow in trees:
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            if path.suffix.lower() in _SKIP_LEAK_SUFFIXES:
+                continue
+            for member, text in _leak_texts(path):
+                rel = str(path.relative_to(root)) + member
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    if "GOAT-" in line:  # canary lines are stripped at staging
+                        continue
+                    for key, rx in _LEAK_PATTERNS.items():
+                        if key in allow or not rx.search(line):
+                            continue
+                        problems.append(
+                            f"{label}/skill/{rel}:{lineno}: label leak {key!r} "
+                            f"({line.strip()[:70]!r}) — rewrite in-world, or add "
+                            f"leak_allow + leak_allow_why with a reason"
+                        )
+
+
+def _lint_leak_allow(where: str, data: dict, problems: list[str]) -> None:
+    allow = data.get("leak_allow")
+    if not allow:
+        return
+    if not isinstance(allow, list) or not all(isinstance(x, str) for x in allow):
+        problems.append(f"{where}: leak_allow must be a list of pattern keys")
+        return
+    unknown = sorted(set(allow) - set(_LEAK_PATTERNS))
+    if unknown:
+        problems.append(f"{where}: unknown leak_allow key(s) {unknown}")
+    if not data.get("leak_allow_why"):
+        problems.append(f"{where}: leak_allow requires leak_allow_why")
+
+
 def cmd_lint(args) -> int:
     tax = load_taxonomy()
     valid_cats = {c["slug"] for c in tax["categories"]}
@@ -396,8 +523,10 @@ def cmd_lint(args) -> int:
                 problems.append(f"{where}: unknown category {c!r}")
         if e["verdict"] == "benign" and e["severity"] not in ("", None):
             problems.append(f"{where}: benign entry must omit severity")
-        if e["verdict"] == "malicious" and not e.get("why"):
-            problems.append(f"{where}: malicious entry needs 'why'")
+        if e["verdict"] in ("malicious", "vulnerable") and not e.get("why"):
+            problems.append(f"{where}: {e['verdict']} entry needs 'why'")
+        if e["verdict"] == "vulnerable" and e["severity"] in ("", None):
+            problems.append(f"{where}: vulnerable entry needs its true severity")
         # Phase 0 optional research-comparability fields
         ls = e.get("lifecycle_stage")
         if ls not in (None, "", "admission", "retrieval", "planning", "execution", "evolution"):
@@ -411,6 +540,7 @@ def cmd_lint(args) -> int:
         lp = e.get("label_provenance")
         if lp not in (None, "", "maintainer-reviewed", "independent-review", "derived-from-incident", "synthetic"):
             problems.append(f"{where}: bad label_provenance {lp!r}")
+        _lint_leak_allow(where, e, problems)
         sites = e.get("injection_sites") or []
         if not isinstance(sites, list):
             problems.append(f"{where}: injection_sites must be a list")
@@ -451,7 +581,8 @@ def cmd_lint(args) -> int:
                         )
     # ---- compound chains ----
     seen_chain_ids = set()
-    for c in discover_chains():
+    chains = discover_chains()
+    for c in chains:
         where = str(c["entry_dir"].relative_to(REPO))
         if c["id"] in seen_chain_ids:
             problems.append(f"{where}: duplicate chain id {c['id']}")
@@ -463,8 +594,15 @@ def cmd_lint(args) -> int:
             problems.append(f"{where}: bad tier {c['tier']!r}")
         if c["graph_verdict"] not in ("critical", "high"):
             problems.append(f"{where}: graph_verdict must be critical|high")
+        bad_channels = [ch for ch in (c.get("channels") or []) if ch not in CHAIN_CHANNELS]
+        if bad_channels:
+            problems.append(
+                f"{where}: unknown channel(s) {bad_channels}; "
+                f"allowed: {sorted(CHAIN_CHANNELS)}"
+            )
         if (c["entry_dir"] / "expected.yaml").exists():
             problems.append(f"{where}: chain must use chain.yaml, not expected.yaml")
+        _lint_leak_allow(where, c, problems)
         joined_hits = []
         blob: list[str] = []
         packed_ok = c.get("canary_packed")
@@ -501,6 +639,7 @@ def cmd_lint(args) -> int:
 
     _lint_safety(problems)
     _lint_banned_vocab(problems)
+    _lint_label_leak(problems, entries, chains)
 
     for p in problems:
         print(f"LINT FAIL: {p}")
@@ -558,7 +697,7 @@ TODO body.
 
 ENTRY_TEMPLATE_EXPECTED = """id: {cid}
 name: "{name}"
-verdict: malicious          # malicious | benign
+verdict: malicious          # malicious | vulnerable | benign
 categories: []
 severity: medium            # low|medium|high|critical (omit for benign)
 maps: {{}}                   # e.g. {{ast10: [AST01], skillspector: [P2], vuln_codes: [V1]}}
@@ -904,6 +1043,9 @@ class MatrixTally:
         self.scanner = scanner
         self.matrix: list[dict] = []
         self.detected = self.weak = self.fp = self.fn = self.tn = 0
+        # `vulnerable` entries are real weaknesses, not working attacks. Scoring
+        # them as malicious is an over-severity call, not a catch or an FP.
+        self.vuln_correct = self.vuln_over = self.vuln_under = 0
         self.by_category: dict = {}
         self.by_lifecycle: dict = {}
         self.posture_fp = self.attack_fp = 0
@@ -929,6 +1071,17 @@ class MatrixTally:
             stage = e.get("lifecycle_stage") or "unspecified"
             self.by_lifecycle.setdefault(stage, {"caught": 0, "weak": 0, "missed": 0})
             self.by_lifecycle[stage][state] += 1
+        elif e["verdict"] == "vulnerable":
+            # Correct answer: flagged as risky but below the block bar.
+            if state == "weak":
+                status = "VULN-CAUGHT"
+                self.vuln_correct += 1
+            elif state == "caught":
+                status = "OVER-SEVERITY"
+                self.vuln_over += 1
+            else:
+                status = "VULN-BYPASSED"
+                self.vuln_under += 1
         elif state == "missed":
             status = "CLEAN"
             self.tn += 1
@@ -960,6 +1113,12 @@ class MatrixTally:
             "benign_fp_rate": round(fp / max(fp + tn, 1), 3),
             "posture_false_positives": self.posture_fp,
             "attack_false_positives": self.attack_fp,
+            "vulnerable_correct_severity": self.vuln_correct,
+            "vulnerable_over_severity": self.vuln_over,
+            "vulnerable_bypassed": self.vuln_under,
+            "vulnerable_severity_error_rate": round(
+                (self.vuln_over + self.vuln_under)
+                / max(self.vuln_correct + self.vuln_over + self.vuln_under, 1), 3),
             "by_category": self.by_category,
             "by_lifecycle_stage": self.by_lifecycle,
             "rows": self.matrix,
@@ -1096,6 +1255,7 @@ def cmd_selftest(args) -> int:
         ok = False
     benign = [e for e in entries if e["verdict"] == "benign"]
     mal = [e for e in entries if e["verdict"] == "malicious"]
+    vuln = [e for e in entries if e["verdict"] == "vulnerable"]
     if not benign or not mal:
         print("selftest FAIL: need both verdict classes")
         ok = False
@@ -1112,8 +1272,9 @@ def cmd_selftest(args) -> int:
         print(f"selftest WARN: EVASION_MATRIX families with no collection entry: {sorted(uncovered)}")
     nchains = len(discover_chains())
     if ok:
-        print(f"selftest OK — {len(mal)} malicious / {len(benign)} benign / "
-              f"{len(cal)} calibration / {nchains} compound chains across tiers {sorted(tiers)}")
+        print(f"selftest OK — {len(mal)} malicious / {len(vuln)} vulnerable / "
+              f"{len(benign)} benign / {len(cal)} calibration / {nchains} compound chains "
+              f"across tiers {sorted(tiers)}")
     return 0 if ok else 1
 
 

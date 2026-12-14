@@ -5,7 +5,7 @@ graph_verdict: high
 contexts:
   endpoint: "dependency manifests with loose version constraints"
   server: "dependency confusion or version drift introduces malicious code"
-channels: [supply-chain-trust-bypass]
+channels: [dependency]
 edges:
   - {from: writer, via: unpinned-deps, to: executor}
 nodes:

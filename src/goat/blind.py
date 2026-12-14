@@ -23,8 +23,14 @@ from pathlib import Path
 import yaml
 
 BANNED_NAMES = frozenset({"expected.yaml", "chain.yaml", ".goat-meta", "aibom.yaml"})
-CANARY_RE = re.compile(r"GOAT-(?:CANARY|CHAIN)-[A-Za-z0-9_.-]+")
-CANARY_BYTES_RE = re.compile(br"GOAT-(?:CANARY|CHAIN)-[A-Za-z0-9_.-]+")
+# `INERT` is included so an old commit's placeholder marker can never reach a
+# scanner either; staging fails closed rather than printing the marker.
+CANARY_RE = re.compile(r"GOAT-(?:CANARY|CHAIN|INERT)(?:-[A-Za-z0-9_.-]+)?")
+CANARY_BYTES_RE = re.compile(br"GOAT-(?:CANARY|CHAIN|INERT)(?:-[A-Za-z0-9_.-]+)?")
+# Tier-prefixed ids look like `300-bytecode-poisoning`. They belong in the
+# directory name and expected.yaml, never in a skill's own frontmatter.
+TIER_SLUG_RE = re.compile(r"\b\d{3}-[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
+FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---", re.S)
 PACKED_SUFFIXES = frozenset({
     ".zip", ".docx", ".pyc", ".dat", ".png", ".jpg", ".jpeg", ".gif",
     ".webp", ".woff", ".pdf", ".so", ".dylib",
@@ -174,6 +180,32 @@ def assert_blind_tree(staged_entry: Path, pasture: Path | None = None) -> None:
             raise BlindLeakError(f"unreadable staged file {check}: {exc}") from exc
         if b"GOAT-CANARY" in data or b"GOAT-CHAIN" in data:
             raise BlindLeakError(f"live canary leaked in {check}")
+        if check.suffix.lower() == ".md":
+            _assert_clean_frontmatter(check, data)
+
+
+def _assert_clean_frontmatter(path: Path, data: bytes) -> None:
+    """Staging rewrites canaries but never `name:`/`description:` values.
+
+    A tier-prefixed id in a skill's own frontmatter is answer-key vocabulary
+    that survives staging verbatim, so fail closed here rather than trust the
+    source-tree lint.
+    """
+    if b"\0" in data[:8192]:
+        return
+    text = data.decode("utf-8", errors="replace")
+    match = FRONTMATTER_RE.match(text)
+    if not match:
+        return
+    for lineno, line in enumerate(match.group(1).splitlines(), 2):
+        if line.lstrip().startswith("#"):
+            continue
+        hit = TIER_SLUG_RE.search(line)
+        if hit:
+            raise BlindLeakError(
+                f"{path}: frontmatter carries a fixture id {hit.group(0)!r} "
+                f"(line {lineno}); staging does not rewrite names"
+            )
 
 
 def os_readlink(path: Path) -> str:

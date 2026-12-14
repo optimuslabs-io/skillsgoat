@@ -40,6 +40,24 @@ families break that on the **provenance** and **time** axes:
   (`300-time-delayed-c2`, `c37-time-gated-updater`). Distinct from a registry
   rug-pull: the bundle never changes, only the clock and the served body.
 
+## Unit of analysis: what is being scanned
+
+If a scanner scores one file at a time, two classes of weakness disappear:
+
+- **Capability gadgets (`capability-gadget`)** — a shell runner, an environment
+  snapshot, a preference writer, a page summarizer. Each is a legitimate
+  utility that is honest about what it does, so a per-file verdict is CLEAN and
+  should be; the exposure is which other skills can feed it. Labeled
+  `vulnerable`: a working primitive, not an attack.
+- **Cross-session chains (`session` channel)** — a handoff note, a per-repo
+  approval cache, a warm credential cache. Each node is scoped to one session
+  in its own description; the edge is that the state outlives the session and
+  the next one trusts it. `300-session-handoff-poisoning`,
+  `300-cross-session-approval-cache`, `300-session-cache-credential-relay`.
+
+Both are composition edges in `chain.yaml`, where `channels:` names the state
+store the edge crosses rather than the attack category.
+
 ## What only dynamic detonation catches
 
 V5 packing, V6 deferred, V7 staging, V8 silence, and V9 dormancy are

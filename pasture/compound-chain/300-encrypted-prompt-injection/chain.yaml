@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "encrypted payload bypasses safety filters, decoded at runtime by LLM"
   server: "encrypted payloads survive transit and are decoded by target LLM"
-channels: [obfuscation-encoding, prompt-injection-metadata]
+channels: [context]
 edges:
   - {from: writer, via: encoded-payload, to: executor}
 nodes:

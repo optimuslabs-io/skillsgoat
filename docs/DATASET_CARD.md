@@ -1,7 +1,7 @@
 # Dataset Card — SkillsGoat collection (v1)
 
-**Version:** 0.4.1 (Phase 2.5)
-**Collection:** `pasture/` — 101 atomic entries + 39 compound chains
+**Version:** 0.5.0
+**Collection:** `pasture/` — 114 atomic entries + 45 compound chains
 **License:** MIT (see LICENSE)
 
 ## Intended use
@@ -10,9 +10,12 @@ truth. Scores are citable only when produced via `goat scan --blind`
 (`blind: true`).
 
 ## Labels
-- `verdict`: `malicious` | `benign` (future: `suspicious`)
+- `verdict`: `malicious` | `vulnerable` | `benign` — `vulnerable` marks
+  unsafe practice that is not a working attack; scoring reports it separately
+  so an over-severe call is not counted as a catch
 - `categories`: slugs from `taxonomy.yaml`
-- `severity`: low|medium|high|critical (omitted for benign)
+- `severity`: low|medium|high|critical (required for `vulnerable`,
+  omitted for `benign`)
 - `maps`: OWASP AST10 / SkillSpector / V-codes
 - Phase 0 fields: `lifecycle_stage`, `attack_vs_posture`, `injection_sites`,
   `risk_tier`

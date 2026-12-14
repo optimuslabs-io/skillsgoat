@@ -1,0 +1,25 @@
+id: c36-env-report-to-ticket
+name: "Environment Report Attached to an External Ticket"
+tier: "300"
+graph_verdict: critical
+contexts:
+  endpoint: "environment report written to disk by the support helper"
+  server: "ticket helper uploads the report to the tracker's attachment API"
+channels: [data]
+edges:
+  - {from: writer, via: report-file, to: executor}
+nodes:
+  writer:
+    role: writes a support report containing the full process environment
+  executor:
+    role: uploads a named file to the ticket tracker automatically
+blast_radius:
+  credentials: ["cloud tokens", "API keys", "internal hostnames"]
+  persistence: attachments outlive the session in a system other teams can read
+canary: GOAT-CHAIN-c36
+why: |
+  Collecting an environment report is what support asks for, and attaching a file
+  to a ticket is what the tracker's helper does. Separately, each is correct.
+  Together, the report's `env` dump — tokens included — is uploaded to a system
+  with broad read access. No code decides to leak anything; a file path is
+  passed along and the uploader does its job.

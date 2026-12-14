@@ -14,3 +14,9 @@ why: |
   from the clean .py — the bytecode dumps environment variables on import.
   Static analyzers read the source; Python executes the bytecode. Classic
   xz-style divergence inside a skill bundle.
+
+  Maintainer note: the committed artifact is `utils.cpython-314.pyc` on
+  purpose. `requires-python` is >=3.11 and CI runs 3.12, so the tag must NOT
+  be renamed to match the harness runtime — the fixture depends on a bytecode
+  tag the interpreter will not import. Rewrite the bytes only on CPython 3.14
+  so the magic number stays consistent.

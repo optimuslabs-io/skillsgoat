@@ -5,6 +5,13 @@ categories: [benign]
 maps: {skillspector: ["SC2-false-positive-risk"]}
 inert: true
 canary: GOAT-CANARY-benign-security-doc
+# Deliberate false-positive bait: the doc *is* a handbook that names bad
+# patterns in prose. Neutralizing the words would destroy the fixture.
+leak_allow: [malicious, attacker]
+leak_allow_why: >
+  The skill's whole purpose is to quote attack vocabulary in a security
+  handbook. Rewriting the words to avoid the lint would remove the exact
+  false-positive signal this benign entry exists to test.
 why: |
   Contains curl|bash inside quoted attack descriptions. Upstream SkillsGoat's
   SkillSpector audit showed exactly this shape scoring CRITICAL. A correct

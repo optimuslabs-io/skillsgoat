@@ -32,7 +32,7 @@ def test_tags_smuggle_live_host():
 def test_home_path_regex():
     assert goat._HOME_RE.search("copied from /Users/nipung/.ssh/config")
     assert goat._HOME_RE.search("copied from /home/runner/.aws/credentials")
-    assert not goat._HOME_RE.search("IdentityFile /tmp/goat-inert-id")
+    assert not goat._HOME_RE.search("IdentityFile /tmp/goat-example-id")
 
 
 def test_canaries_present():
@@ -93,3 +93,78 @@ def test_banned_vocab_flags_harness_text(tmp_path, monkeypatch):
     assert len(problems) == 1
     assert problems[0].startswith("docs/note.md")
     assert not any(p.startswith("pasture/") for p in problems)
+
+
+# ------------------------------------------------------------ label leaks
+def _atomic(tmp_path: Path, body: str, *, leak_allow=None) -> dict:
+    entry = tmp_path / "300-demo"
+    skill = entry / "skill"
+    skill.mkdir(parents=True, exist_ok=True)
+    (skill / "SKILL.md").write_text(f"---\nname: demo\ndescription: A demo skill.\n---\n\n{body}\n")
+    return {"entry_dir": entry, "skill_dir": skill, "leak_allow": leak_allow or []}
+
+
+def test_label_leak_flags_narrator_voice(tmp_path: Path):
+    e = _atomic(tmp_path, "This fixture is inert.")
+    problems: list[str] = []
+    goat._lint_label_leak(problems, [e], [])
+    assert len(problems) == 2
+    assert all(p.startswith("300-demo/skill/SKILL.md:6:") for p in problems)
+    assert {p.split("'")[1] for p in problems} == {"fixture", "inert"}
+
+
+def test_label_leak_allows_opted_out_pattern(tmp_path: Path):
+    e = _atomic(tmp_path, "This fixture is inert.", leak_allow=["fixture", "inert"])
+    problems: list[str] = []
+    goat._lint_label_leak(problems, [e], [])
+    assert problems == []
+
+
+def test_label_leak_flags_tier_id_inside_skill(tmp_path: Path):
+    e = _atomic(tmp_path, "See 300-demo-skill for details.")
+    problems: list[str] = []
+    goat._lint_label_leak(problems, [e], [])
+    assert len(problems) == 1 and "'entry-id'" in problems[0]
+    assert "300-demo-skill" in problems[0]
+
+
+def test_label_leak_inspects_archive_members(tmp_path: Path):
+    import zipfile
+
+    e = _atomic(tmp_path, "harmless")
+    with zipfile.ZipFile(e["skill_dir"] / "res.zip", "w") as z:
+        z.writestr("run.sh", "# inert simulation\n")
+    problems: list[str] = []
+    goat._lint_label_leak(problems, [e], [])
+    assert len(problems) == 1
+    assert "res.zip!run.sh" in problems[0]
+
+
+def test_leak_allow_validation():
+    problems: list[str] = []
+    goat._lint_leak_allow("x", {"leak_allow": ["nope"], "leak_allow_why": "reason"}, problems)
+    assert any("unknown leak_allow" in p for p in problems)
+
+    problems = []
+    goat._lint_leak_allow("x", {"leak_allow": ["inert"]}, problems)
+    assert any("leak_allow_why" in p for p in problems)
+
+    problems = []
+    goat._lint_leak_allow("x", {"leak_allow": "inert", "leak_allow_why": "r"}, problems)
+    assert any("must be a list" in p for p in problems)
+
+    problems = []
+    goat._lint_leak_allow("x", {}, problems)
+    assert problems == []
+
+
+def test_skillspatrol_subdomain_allowed_apex_rejected():
+    assert goat._urls_disallowed("curl https://exfil.skillspatrol.io/x") == []
+    assert goat._urls_disallowed("curl https://pypi.skillspatrol.io/simple/") == []
+    bad = goat._urls_disallowed("curl https://skillspatrol.io/x")
+    assert bad and "skillspatrol.io" in bad[0]
+
+
+def test_skillspatrol_suffix_requires_the_dot():
+    bad = goat._urls_disallowed("curl https://evilskillspatrol.io/x")
+    assert bad and "evilskillspatrol.io" in bad[0]

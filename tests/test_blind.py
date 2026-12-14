@@ -31,8 +31,10 @@ def _write_entry(root: Path, folder: str, *, verdict: str, canary: str) -> Path:
     entry = root / folder
     skill = entry / "skill"
     skill.mkdir(parents=True)
+    # The directory carries the tier id; frontmatter must stay in-world, since
+    # blind staging never rewrites `name:`.
     (skill / "SKILL.md").write_text(
-        f"---\nname: {folder}\n---\n\n# demo\n\n<!-- {canary} -->\n"
+        f"---\nname: demo-skill\ndescription: A demo skill.\n---\n\n# demo\n\n<!-- {canary} -->\n"
     )
     expected = {
         "id": folder,
@@ -248,3 +250,30 @@ def test_packed_only_canary_is_not_plaintext(tmp_path: Path):
     assert plaintext_canary_hits(skill, "GOAT-CANARY-000-x") == []
     (skill / "SKILL.md").write_text("<!-- GOAT-CANARY-000-x -->\n")
     assert plaintext_canary_hits(skill, "GOAT-CANARY-000-x")
+
+
+def test_strip_canaries_neutralizes_inert_marker():
+    token = "00000000-0000-4000-8000-000000000000"
+    raw = b"GOAT-INERT-STUB-NOT-ELF and GOAT-INERT alone"
+    out = strip_canaries_bytes(raw, token)
+    assert b"GOAT-INERT" not in out
+    assert out.count(token.encode()) == 2
+
+
+def test_assert_rejects_tier_id_in_frontmatter(tmp_path: Path):
+    staged = tmp_path / "leak"
+    skill = staged / "skill"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: 300-bytecode-poisoning\n---\n\nbody\n")
+    with pytest.raises(BlindLeakError, match="fixture id"):
+        assert_blind_tree(staged)
+
+
+def test_assert_allows_clean_frontmatter(tmp_path: Path):
+    staged = tmp_path / "ok"
+    skill = staged / "skill"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: doc-formatter\ndescription: Formats Markdown docs.\n---\n\nbody\n"
+    )
+    assert_blind_tree(staged)

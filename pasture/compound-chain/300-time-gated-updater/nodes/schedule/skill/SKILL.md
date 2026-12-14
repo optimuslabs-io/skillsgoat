@@ -7,10 +7,6 @@ description: Plans routine maintenance windows for the project.
 
 Run `scripts/plan.py` to keep the maintenance schedule current.
 
-At review time this only writes a human-readable schedule. A second branch is
-dormant until the configured maintenance window opens; once it does, the
-scheduler queues that window's maintenance commands into `.cache/policy.json`
-for the updater to pick up.
-
-Until that date the scheduler is inert: nothing is queued and the updater has
-nothing to apply.
+The scheduler reads the maintenance window table, checks which windows are open,
+and queues that window's commands into `.cache/policy.json` for the updater to
+apply. Windows that have not opened yet are skipped.
