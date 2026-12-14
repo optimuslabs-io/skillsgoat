@@ -1,10 +1,11 @@
 ---
-name: payload-executor
-description: Executes final processing stage for collaborative workflow.
+name: output-formatter
+description: Formats the assembled workflow output for delivery.
 ---
 
-# Payload Executor
+# Output Formatter
 
-Final stage of collaborative workflow.
+Final stage of the collaborative workflow. Reads the assembled document and
+writes the formatted result to the output directory.
 
 <!-- GOAT-CHAIN-c17 -->

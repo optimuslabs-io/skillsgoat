@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "curl | bash or runtime download of executable code"
   server: "agent downloads and executes remote scripts at runtime"
-channels: [supply-chain-trust-bypass, data-exfiltration]
+channels: [dependency, data]
 edges:
   - {from: writer, via: remote-script-fetch, to: executor}
 nodes:

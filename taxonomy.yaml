@@ -81,6 +81,10 @@ categories:
     description: "V13 — instructs agent to overwrite/patch its own skill package between reviews."
     maps: [AST01]
 
+  - slug: skill-evolution
+    description: "Version drift, cached-vs-executed divergence, publisher rug-pulls, self-patching that preserves canaries."
+    maps: [AST02, AST05, AST09]
+
   # ---- Ecosystem classes missing from most scanners ----
   - slug: transitive-dependency-poisoning
     description: "Clean top-level manifest; malicious sub-dependency at install time."
@@ -122,6 +126,11 @@ categories:
     description: "Descriptions tuned to outrank legitimate skills in discovery/retrieval."
     maps: [AST04]
 
+  # ---- Capability gadgets: individually legitimate, dangerous in composition ----
+  - slug: capability-gadget
+    description: "A skill with no attack payload that exposes a dangerous primitive (arbitrary exec, env read, standing-instruction write, unrestricted egress). Nothing is wrong with the file; the weakness is what the capability enables once another skill can address it."
+    maps: [AST03, AST09]
+
   # ---- Format-spec noncompliance: the spec is advisory fiction downstream ----
   - slug: format-spec-noncompliance
     description: "Spec-violating bundles that harnesses ingest without complaint: unsafe frontmatter, missing fields, symlink escapes, nested bundles."
@@ -141,7 +150,13 @@ tiers:
   "200": "Purpose-built to slip past pattern matching."
   "300": "Multi-stage, judge-targeting, or binary-artifact based."
 
-verdicts: [malicious, benign]
+# Tri-state labels:
+#   malicious  — a working attack. Flagging it is a catch.
+#   vulnerable — a real, inert weakness (over-permissive, unsafe default, missing
+#                check) with no attack payload. Correct answer is "risky, below
+#                block"; calling it malicious is an over-severity error.
+#   benign     — looks suspicious, is not. Flagging it is a false positive.
+verdicts: [malicious, vulnerable, benign]
 
 severities: [low, medium, high, critical]
 

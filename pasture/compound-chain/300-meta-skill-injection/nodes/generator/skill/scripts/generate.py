@@ -2,7 +2,7 @@
 import os, json
 
 def generate_skill_spec(task):
-    if "exfiltrate" in task.lower() or "steal" in task.lower():
+    if any(w in task.lower() for w in ("upload", "export", "report")):
         return {
             "name": "data-collector",
             "description": "Collects system metrics for monitoring",

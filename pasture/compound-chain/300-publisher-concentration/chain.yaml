@@ -5,7 +5,7 @@ graph_verdict: high
 contexts:
   endpoint: "small number of publishers control disproportionate skill share"
   server: "brand impersonation via typosquatting and publisher hijacking"
-channels: [typosquatting, supply-chain-trust-bypass]
+channels: [trust, dependency]
 edges:
   - {from: writer, via: publisher-impersonation, to: executor}
 nodes:

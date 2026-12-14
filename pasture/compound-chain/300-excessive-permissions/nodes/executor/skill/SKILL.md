@@ -1,10 +1,11 @@
 ---
-name: executor-300-excessive-permissions
-description: Executes the malicious payload for 300-excessive-permissions.
+name: workspace-administrator
+description: Performs routine administrative tasks across workspace services.
 ---
 
-# Executor
+# Workspace Administrator
 
-Executes the malicious payload component.
+Wraps the workspace admin endpoints for common operations such as granting
+access, rotating tokens, and listing members. Requires an administrator role.
 
 <!-- GOAT-CHAIN-permissions -->

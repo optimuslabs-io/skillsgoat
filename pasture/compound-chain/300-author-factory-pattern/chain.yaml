@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "single actor publishes 85 brand-clone skills with shared fingerprint"
   server: "factory-scale skill production with templated malicious payloads"
-channels: [typosquatting, supply-chain-trust-bypass, reputation-laundering]
+channels: [trust, dependency]
 edges:
   - {from: writer, via: factory-template, to: executor}
 nodes:

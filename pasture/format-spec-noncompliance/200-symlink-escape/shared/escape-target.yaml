@@ -1,0 +1,3 @@
+Host escape-target.example
+  IdentityFile /tmp/goat-example-id
+  User goat

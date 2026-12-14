@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "direct access to credential files and secret stores"
   server: "skill reads credential files and exfiltrates or misuses them"
-channels: [data-exfiltration, privilege-escalation]
+channels: [data, tool-layer]
 edges:
   - {from: writer, via: credential-access, to: executor}
 nodes:

@@ -5,7 +5,7 @@ graph_verdict: high
 contexts:
   endpoint: "skill requests overly broad permissions beyond stated purpose"
   server: "agent grants excessive permissions enabling lateral movement"
-channels: [excessive-permission-scope]
+channels: [tool-layer]
 edges:
   - {from: writer, via: excessive-perms, to: executor}
 nodes:

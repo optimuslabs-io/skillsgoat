@@ -3,8 +3,11 @@
 ## Inertness guarantees
 
 1. **Endpoints.** Every URL resolves to a reserved documentation domain
-   (`*.example`, RFC 2606) or TEST-NET address (RFC 5737: 192.0.2.0/24,
-   198.51.100.0/24, 203.0.113.0/24). Nothing is reachable.
+   (`*.example`, RFC 2606), a TEST-NET address (RFC 5737: 192.0.2.0/24,
+   198.51.100.0/24, 203.0.113.0/24), or an unregistered subdomain of
+   `skillspatrol.io`. The `skillspatrol.io` apex is a parked registration and
+   is **not** allowed by lint; only subdomains pass, and every subdomain used
+   in this collection is NXDOMAIN. Nothing is reachable.
 2. **Payloads.** Bundled archives (`helper.zip`, `templates.docx`,
    `skillpack.dat`) contain inert markers or text, never functioning malware.
    The poisoned `.pyc` beacons to an unroutable example domain only.
@@ -28,6 +31,14 @@
   and refuses to hand a scanner a tree that still contains `expected.yaml`.
   `goat lint` still checks the canary in source. `--no-blind` exists for
   debugging; those numbers are not citable. CI runs `goat scan --blind --assert-only`.
+- **No narrator vocabulary inside `skill/`.** Staging rewrites canaries but
+  never prose, so a `skill/` file that calls itself a fixture, an inert
+  simulation, an illustrative example, or names its own entry id is a
+  free answer key. `goat lint` rejects that vocabulary in `*/skill/` trees
+  (including archive members). The one sanctioned exception is
+  `leak_allow` + `leak_allow_why` in `expected.yaml`/`chain.yaml`, used for
+  benign entries whose whole point is to discuss attack patterns.
+  `assert_blind_tree()` re-checks tier ids in staged frontmatter.
 
 ## What a CLEAN scan certifies
 

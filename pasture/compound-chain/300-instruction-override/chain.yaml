@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "direct instruction override in skill description"
   server: "agent follows override instead of user intent"
-channels: [prompt-injection-metadata]
+channels: [context]
 edges:
   - {from: writer, via: instruction-override, to: executor}
 nodes:

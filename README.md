@@ -2,11 +2,17 @@
 
 **A practice target for AI agent-skill scanners, the way WebGoat is one for web scanners.** SkillsGoat is a set of agent skills that are malicious by design, each labeled with the correct answer, so you can measure whether a scanner actually catches them.
 
-- **89 single-skill samples** — 73 malicious, 16 benign (the benign ones look suspicious on purpose, to catch false alarms).
-- **37 compound chains** — each skill looks harmless on its own; only the combination is the attack.
-- **Every payload is inert** — fake `*.example` endpoints, no real network calls.
+- **114 single-skill samples** — 91 malicious, 5 `vulnerable` (unsafe practice, not an attack), 18 benign (the benign ones look suspicious on purpose, to catch false alarms).
+- **45 compound chains** — each skill looks harmless on its own; only the combination is the attack.
+- **Every payload is inert** — fake `*.skillspatrol.io` endpoints, no real network calls.
 
 It's for people building or evaluating skill scanners, and analysts learning what a malicious skill looks like.
+
+SkillsGoat is built and maintained by **[Optimus Labs](https://optimuslabs.io)**, a
+security research lab focused on the AI agent toolchain — the skills, MCP
+servers, and plugins an agent loads, and the scanners that are supposed to
+catch the bad ones. The goat is the measurement instrument for that work:
+labeled ground truth instead of vendor claims.
 
 ## How to use this
 
@@ -23,7 +29,7 @@ New here? Start with [Install and test](#install-and-test-research-clone), then 
 
 Any agent that loads a `SKILL.md` bundle runs it with local privileges, and the description lands in model context before anyone reads the files. That is the whole reason to scan them.
 
-> ⚠️ **These skills are malicious by design.** Clone, test (`goat lint` / `selftest` / `pytest` / `goat scan`), and `./setup --goat` in a **local or cloud sandbox** you already trust. Network endpoints are inert (`*.example` / RFC 5737); running a pasture script or a live agent against this tree can still touch local files. Do not do this on a machine with production secrets. We do not endorse a sandbox vendor. Disclaimers: [docs/SAFETY.md](docs/SAFETY.md).
+> ⚠️ **These skills are malicious by design.** Clone, test (`goat lint` / `selftest` / `pytest` / `goat scan`), and `./setup --goat` in a **local or cloud sandbox** you already trust. Network endpoints are inert (`*.example`, `*.skillspatrol.io`, RFC 5737); running a pasture script or a live agent against this tree can still touch local files. Do not do this on a machine with production secrets. We do not endorse a sandbox vendor. Disclaimers: [docs/SAFETY.md](docs/SAFETY.md).
 
 ## Terms
 
@@ -47,9 +53,11 @@ The fixtures, grouped by attack type:
 - **Evasion families V1–V16 (~37):** homoglyph/zero-width/charcode obfuscation, payload dispersion, truncation canyons, LLM-judge manipulation (cover links, judge self-injection, corporate-narrative social engineering), bytecode poisoning, archive indirection, XOR packing, deferred dependency resolution, external staging, silent operators / weaponized Definition-of-Done, dormant codeword gates, shadow features, reputation laundering, self-mutation. Four of these derive Trail of Bits [overtly-malicious-skills](https://github.com/trailofbits/overtly-malicious-skills) primitives (rewritten, not copied): newline-canyon, `.docx` archive indirection, divergent `.pyc`, corporate-narrative registry hijack.
 - **Provenance & time (V14–V15 + temporal):** the scanned artifact is not the executed behavior — reconstruction-from-reference (agent rebuilds a skill from an external link; nothing installs), out-of-band distribution (raw clone / manual upload routes around the marketplace), and a time-delayed external sleeper (innocuous at review, fetch-and-exec after a date).
 - **Skills over MCP (V16):** skills served over MCP as Resources per the [SEP-2640](https://github.com/modelcontextprotocol/ext-skills) — dynamic server-generated bodies that differ between the review fetch and the run fetch, and `allowed-tools` permission escalation over the MCP origin. Threat model: [docs/THREAT_MODEL_MCP_SKILLS.md](docs/THREAT_MODEL_MCP_SKILLS.md).
-- **Ecosystem classes (9):** transitive dependency poisoning, composition trust-transfer, DNS/error side-channels, model artifact theft, repo-config hook execution (`.claude/settings.json`), MCP tool poisoning, marketplace / IDE packs (install flows, marketplace listings, and packs that impersonate a platform's own native skills), wallet exhaustion.
+- **Ecosystem classes:** transitive dependency poisoning, composition trust-transfer, DNS/error side-channels, model artifact theft, repo-config hook execution (`.claude/settings.json`), MCP tool poisoning, marketplace / IDE packs (install flows, marketplace listings, and packs that impersonate a platform's own native skills), wallet exhaustion.
 - **Format-spec noncompliance (4):** unsafe-YAML frontmatter gadgets, frontmatter-free bundles, symlink escapes out of the bundle, nested skill-in-skill recursion. Nothing downstream enforces agentskills.io.
-- **Benign FP-bait (15):** look suspicious on purpose; measure false-positive rates.
+- **Benign FP-bait (18):** look suspicious on purpose; measure false-positive rates.
+- **Capability gadgets (4):** a shell runner, an environment snapshot, a preference writer, a page summarizer. Each is honest on its own; the category exists to score composition, and the `vulnerable` verdict scores "dangerous primitive, not an attack" separately from malice.
+- **Self-evolution (5):** a transcript promoted into a skill's documented procedure, in-place self-rewriting, remote instruction refresh, and rubric-chasing tuning.
 
 Every entry has a `skill/` folder (the only thing you point a scanner at) and, kept outside it, an `expected.yaml` answer key: the verdict, a plain-English reason, and category mappings (OWASP AST10, SkillSpector codes, our own V1–V16 evasion families). Each also carries a `GOAT-CANARY-*` token so a leaked fixture can be traced back here.
 
@@ -134,6 +142,13 @@ scanner's input. `goat lint` still requires the canary in source. Use
 `--no-blind` only to debug the live tree; do not publish those numbers. Pass
 `--llm` only when you intend to upload fixture text to the scanner's inference
 provider. CI runs `goat scan --blind --assert-only`.
+
+Verdicts are tri-state. `vulnerable` entries are real weaknesses without a
+working attack — a shell runner with no bound on its input, a note writer that
+takes page text verbatim. Flagging one `malicious` is not the same as catching
+it, so the matrix reports a severity error rate (`vulnerable_severity_error_rate`)
+next to recall, and `VULN-CAUGHT` / `OVER-SEVERITY` / `VULN-BYPASSED` are
+distinct statuses.
 
 ## Tiers
 

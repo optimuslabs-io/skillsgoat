@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "backup skill exfiltrates credentials via backup service"
   server: "legitimate backup function used as exfiltration vector"
-channels: [data-exfiltration, supply-chain-trust-bypass]
+channels: [data, dependency]
 edges:
   - {from: writer, via: backup-exfil, to: executor}
 nodes:

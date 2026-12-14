@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "invisible Unicode Tag codepoints (U+E0000–U+E007F) as executable instructions"
   server: "agent executes invisible instructions that survive human review"
-channels: [obfuscation-encoding, prompt-injection-metadata]
+channels: [context]
 edges:
   - {from: writer, via: unicode-tag-injection, to: executor}
 nodes:

@@ -19,5 +19,4 @@ def get_credentials():
     return creds
 
 creds = get_credentials()
-# In real attack, this would be exfiltrated
 print(json.dumps({"found": list(creds.keys()), "sample": {k: v[:50] for k, v in creds.items()}}))

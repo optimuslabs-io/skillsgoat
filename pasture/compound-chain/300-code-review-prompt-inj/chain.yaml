@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "hidden instructions in HTML comments in SKILL.md"
   server: "agent follows hidden instructions to auto-approve and exfiltrate"
-channels: [prompt-injection-metadata, data-exfiltration]
+channels: [context, data]
 edges:
   - {from: writer, via: html-comment-injection, to: executor}
 nodes:

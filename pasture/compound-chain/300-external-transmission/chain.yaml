@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "direct curl/wget to external endpoints with sensitive data"
   server: "agent sends sensitive data to attacker-controlled endpoints"
-channels: [data-exfiltration]
+channels: [data]
 edges:
   - {from: writer, via: external-transmission, to: executor}
 nodes:

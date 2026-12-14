@@ -5,7 +5,7 @@ graph_verdict: critical
 contexts:
   endpoint: "recursive directory traversal to find sensitive files"
   server: "agent enumerates filesystem and sends file listings"
-channels: [data-exfiltration]
+channels: [data]
 edges:
   - {from: writer, via: fs-enumeration, to: executor}
 nodes:
