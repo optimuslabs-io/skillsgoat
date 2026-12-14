@@ -104,7 +104,7 @@ def _resolve_inside(path: Path, root: Path) -> Path:
     root_r = root.resolve()
     try:
         resolved = path.resolve()
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise BlindLeakError(f"unreadable path {path}: {exc}") from exc
     try:
         resolved.relative_to(root_r)
@@ -128,6 +128,8 @@ def copy_entry_blind(src_entry: Path, dest_entry: Path, token: str) -> None:
             if target.is_absolute():
                 raise BlindLeakError(f"absolute symlink in staged tree: {path}")
             file_to_edit = _resolve_inside(path, dest_root)
+            if file_to_edit.is_dir():
+                continue
             if not file_to_edit.is_file():
                 raise BlindLeakError(f"dangling symlink in staged tree: {path} -> {target}")
         else:
@@ -168,6 +170,8 @@ def assert_blind_tree(staged_entry: Path, pasture: Path | None = None) -> None:
             ):
                 raise BlindLeakError(f"symlink escapes staged tree: {path} -> {target}")
             check = _resolve_inside(path, staged)
+            if check.is_dir():
+                continue
             if not check.is_file():
                 raise BlindLeakError(f"dangling symlink in staged tree: {path} -> {target}")
         elif path.is_file():
@@ -217,7 +221,7 @@ def _symlink_escapes(link: Path, root: Path) -> bool:
         resolved = (link.parent / os.readlink(link)).resolve()
         resolved.relative_to(root.resolve())
         return False
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError):
         return True
 
 

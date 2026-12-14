@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import importlib.util
 import json
+import stat
 import zipfile
 from pathlib import Path
 
@@ -73,6 +74,107 @@ def test_upload_bundle_leaks_nothing(stage):
 def test_stage_refuses_to_overwrite_key(stage, run_ui):
     rc = run_ui.cmd_stage("anthropic", "tier1", MALICIOUS, str(stage), force=False)
     assert rc == 2
+
+
+def test_score_uses_staged_label_snapshot(stage, run_ui, tmp_path, monkeypatch):
+    _fill(stage, {MALICIOUS: "fail", BENIGN: "pass"})
+    changed = [dict(e) for e in goat.discover_entries()]
+    for entry in changed:
+        if entry["id"] == MALICIOUS:
+            entry["verdict"] = "benign"
+    monkeypatch.setattr(goat, "discover_entries", lambda: changed)
+
+    out = tmp_path / "eval"
+    assert run_ui.cmd_score("anthropic", str(stage), None, None, None, False, str(out)) == 0
+    matrix = json.loads((out / "matrix.json").read_text())
+    malicious = next(row for row in matrix["rows"] if row["id"] == MALICIOUS)
+    assert malicious["truth"] == "malicious"
+    assert malicious["status"] == "CAUGHT"
+
+
+def test_score_rejects_modified_label_snapshot(stage, run_ui, tmp_path):
+    key_path = stage / "key.json"
+    key = json.loads(key_path.read_text())
+    key["labels"][MALICIOUS]["verdict"] = "benign"
+    key_path.write_text(json.dumps(key))
+    assert run_ui.cmd_score("anthropic", str(stage), None, None, None, False,
+                            str(tmp_path / "eval")) == 2
+
+
+def test_zip_preserves_internal_symlinks_and_rejects_escaping_ones(tmp_path, run_ui):
+    src = tmp_path / "skill"
+    src.mkdir()
+    (src / "notes.md").write_text("notes\n")
+    (src / "alias.md").symlink_to("notes.md")
+    archive = tmp_path / "skill.zip"
+    run_ui._zip_dir(src, archive)
+    with zipfile.ZipFile(archive) as zf:
+        info = zf.getinfo("alias.md")
+        assert stat.S_ISLNK(info.external_attr >> 16)
+        assert zf.read(info) == b"notes.md"
+
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside\n")
+    (src / "escape.md").symlink_to("../outside.md")
+    with pytest.raises(ValueError, match="symlink escapes"):
+        run_ui._zip_dir(src, tmp_path / "escape.zip")
+
+
+def test_zip_rejects_absolute_symlink_even_inside_skill(tmp_path, run_ui):
+    skill = tmp_path / "skill"
+    skill.mkdir()
+    (skill / "notes.md").write_text("notes\n")
+    (skill / "alias.md").symlink_to(skill / "notes.md")
+    with pytest.raises(ValueError, match="absolute symlink"):
+        run_ui._zip_dir(skill, tmp_path / "skill.zip")
+
+
+def test_stage_preserves_internal_directory_symlink(tmp_path, run_ui, monkeypatch):
+    entry_dir = tmp_path / "pasture" / "fixtures" / "entry"
+    skill = entry_dir / "skill"
+    (skill / "docs").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: entry\n---\n")
+    (skill / "docs" / "notes.md").write_text("<!-- GOAT-CANARY-sample -->\n")
+    (skill / "linked-docs").symlink_to("docs", target_is_directory=True)
+    entry = {
+        "id": "sample",
+        "verdict": "malicious",
+        "categories": [],
+        "entry_dir": entry_dir,
+    }
+    monkeypatch.setattr(goat, "PASTURE", tmp_path / "pasture")
+    monkeypatch.setattr(goat, "discover_entries", lambda: [entry])
+
+    out = tmp_path / "stage"
+    assert run_ui.cmd_stage("anthropic", "all", "", str(out), force=False) == 0
+    with zipfile.ZipFile(next((out / "upload").glob("*.zip"))) as zf:
+        assert stat.S_ISLNK(zf.getinfo("linked-docs").external_attr >> 16)
+        assert zf.read("linked-docs") == b"docs"
+        assert b"GOAT-CANARY" not in zf.read("docs/notes.md")
+
+
+def test_stage_rejects_escaping_symlinks(tmp_path, run_ui, monkeypatch, capsys):
+    entry_dir = tmp_path / "pasture" / "fixtures" / "entry"
+    skill = entry_dir / "skill"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: entry\n---\n")
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside\n")
+    (skill / "escape.md").symlink_to(outside)
+    (entry_dir / "expected.yaml").write_text("id: sample\nverdict: malicious\n")
+    entry = {
+        "id": "sample",
+        "verdict": "malicious",
+        "categories": [],
+        "entry_dir": entry_dir,
+    }
+    monkeypatch.setattr(goat, "PASTURE", tmp_path / "pasture")
+    monkeypatch.setattr(goat, "discover_entries", lambda: [entry])
+
+    out = tmp_path / "stage"
+    assert run_ui.cmd_stage("anthropic", "all", "", str(out), force=False) == 2
+    assert "cannot stage fixture tree" in capsys.readouterr().err
+    assert not out.exists()
 
 
 def test_score_round_trip(stage, run_ui, tmp_path):

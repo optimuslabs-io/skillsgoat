@@ -105,14 +105,20 @@ python evaluations/ui/run_ui.py score anthropic --version "<build seen in UI>"
 
 - `upload/` holds one zip per entry (and its `SKILL.md`) under a salted hash
   name, with `expected.yaml` dropped and canaries rewritten, through the same
-  staging `goat scan --blind` uses.
-- `key.json` maps aliases back to entries. It stays local and is never shown
-  to whoever records verdicts, so they score aliases, not fixtures.
+  staging `goat scan --blind` uses. Representable relative symlinks to
+  internal files or directories are preserved; absolute or escaping symlinks
+  are rejected rather than silently omitted.
+- `key.json` maps aliases back to entries and contains a hashed snapshot of
+  their scoring labels. It stays local and is never shown to whoever records
+  verdicts, so they score aliases, not fixtures.
 - `score` maps verdict words through the scanner's `verdicts` in
   `drivers.yaml` (word → caught, weak or missed) and writes `matrix.json` and
   `report.md` through the same tally as `goat scan`, with `blind: true`,
   `verdict_source: ui` and the surface. It refuses unknown verdict words and
-  half-filled sheets unless `--partial`, which records the pending count.
+  half-filled sheets unless `--partial`, which records the pending count. It
+  scores the staged labels even if the checkout changes. Stages without a
+  complete label snapshot, or with a hash mismatch, must be restaged and
+  rescanned before scoring.
 - Stage once per run. `--force` replaces the stage and its key, so finish
   scoring the previous upload first.
 

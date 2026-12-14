@@ -15,8 +15,11 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as _dt
+import hashlib
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -144,8 +147,33 @@ def _stage_dir(scanner: str, override: str | None) -> Path:
 def _zip_dir(src: Path, dest: Path) -> None:
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(src.rglob("*")):
-            if p.is_file() and not p.is_symlink():
+            if p.is_symlink():
+                target = Path(os.readlink(p))
+                if target.is_absolute():
+                    raise ValueError(f"absolute symlink is not representable: {p} -> {target}")
+                try:
+                    Path(os.path.abspath(p.parent / target)).relative_to(src.resolve())
+                    p.resolve(strict=True).relative_to(src.resolve())
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise ValueError(f"symlink escapes upload tree or is dangling: {p}") from exc
+                if not p.is_file() and not p.is_dir():
+                    raise ValueError(f"symlink does not target a file or directory: {p}")
+                info = zipfile.ZipInfo(p.relative_to(src).as_posix())
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                zf.writestr(info, os.fsencode(target))
+            elif p.is_file():
                 zf.write(p, p.relative_to(src))
+
+
+def _label_snapshot(entries: list[dict]) -> tuple[dict[str, dict], str]:
+    fields = ("id", "verdict", "categories", "lifecycle_stage", "attack_vs_posture")
+    labels = {
+        e["id"]: {field: e.get(field) for field in fields}
+        for e in entries
+    }
+    encoded = json.dumps(labels, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return labels, hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def cmd_stage(scanner: str, sample: str, ids: str, out: str | None, force: bool) -> int:
@@ -171,19 +199,30 @@ def cmd_stage(scanner: str, sample: str, ids: str, out: str | None, force: bool)
                   file=sys.stderr)
             return 2
         shutil.rmtree(root)
-    session = blind.open_session(entries, None, root=root / "staged", owned=False,
-                                 pasture=goat.PASTURE)
+    labels, labels_sha256 = _label_snapshot(entries)
+    try:
+        session = blind.open_session(entries, None, root=root / "staged", owned=False,
+                                     pasture=goat.PASTURE)
+    except (blind.BlindLeakError, OSError) as exc:
+        shutil.rmtree(root, ignore_errors=True)
+        print(f"cannot stage fixture tree: {exc}", file=sys.stderr)
+        return 2
     upload = root / "upload"
     upload.mkdir()
     aliases: dict[str, str] = {}
-    for e in entries:
-        skill = session.atomic[e["id"]]
-        alias = skill.parent.name
-        aliases[alias] = e["id"]
-        _zip_dir(skill, upload / f"{alias}.zip")
-        md = skill / "SKILL.md"
-        if md.is_file():
-            shutil.copy2(md, upload / f"{alias}.SKILL.md")
+    try:
+        for e in entries:
+            skill = session.atomic[e["id"]]
+            alias = skill.parent.name
+            aliases[alias] = e["id"]
+            _zip_dir(skill, upload / f"{alias}.zip")
+            md = skill / "SKILL.md"
+            if md.is_file():
+                shutil.copy2(md, upload / f"{alias}.SKILL.md")
+    except (OSError, ValueError) as exc:
+        shutil.rmtree(root, ignore_errors=True)
+        print(f"cannot create upload bundle: {exc}", file=sys.stderr)
+        return 2
 
     # The key maps aliases back to entries. It never goes to the vendor or to
     # whoever records verdicts; keep it outside upload/.
@@ -194,8 +233,15 @@ def cmd_stage(scanner: str, sample: str, ids: str, out: str | None, force: bool)
         "blind_salt": session.salt,
         "canary_token": session.token,
         "aliases": aliases,
+        "labels": labels,
+        "labels_sha256": labels_sha256,
     }
-    (root / "key.json").write_text(json.dumps(key, indent=2, sort_keys=True) + "\n")
+    try:
+        (root / "key.json").write_text(json.dumps(key, indent=2, sort_keys=True) + "\n")
+    except (OSError, ValueError) as exc:
+        shutil.rmtree(root, ignore_errors=True)
+        print(f"cannot write stage key: {exc}", file=sys.stderr)
+        return 2
     surface = cfg.get("default_surface", "directory")
     with (root / "results.csv").open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=RESULTS_FIELDS)
@@ -229,6 +275,14 @@ def cmd_score(scanner: str, stage: str | None, results: str | None, surface: str
     root = _stage_dir(scanner, stage)
     key = json.loads((root / "key.json").read_text())
     aliases: dict[str, str] = key["aliases"]
+    labels = key.get("labels")
+    if not isinstance(labels, dict) or set(labels) != set(aliases.values()):
+        print("stage key has no complete label snapshot; restage before scoring.", file=sys.stderr)
+        return 2
+    encoded_labels = json.dumps(labels, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    if hashlib.sha256(encoded_labels.encode("utf-8")).hexdigest() != key.get("labels_sha256"):
+        print("stage label snapshot hash mismatch; refusing to score.", file=sys.stderr)
+        return 2
     surface = surface or cfg.get("default_surface", "directory")
 
     states: dict[str, tuple[str, str]] = {}
@@ -261,7 +315,7 @@ def cmd_score(scanner: str, stage: str | None, results: str | None, surface: str
         return 2
 
     tally = goat.MatrixTally(scanner)
-    for e in goat.discover_entries():
+    for e in labels.values():
         if e["id"] not in states:
             continue
         state, summary = states[e["id"]]
