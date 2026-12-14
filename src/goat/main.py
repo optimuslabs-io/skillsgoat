@@ -707,7 +707,7 @@ canary: GOAT-CANARY-{cid}
 # lifecycle_stage: execution    # admission|retrieval|planning|execution|evolution
 # attack_vs_posture: attack      # attack|posture|mixed
 # risk_tier: L2                 # L0..L3
-# injection_sites: []           # list of {file, line_start, line_end}
+# injection_sites: []           # list of {{file, line_start, line_end}}
 why: |
   TODO plain-English rationale for the label.
 """
