@@ -181,16 +181,19 @@ def test_leak_allow_validation():
     assert problems == []
 
 
+def _hosts_in(text: str) -> list[str | None]:
+    return [urlparse(u).hostname for u in re.findall(r"https?://[^\s)>\"]+", text)]
+
+
 def test_skillspatrol_subdomain_allowed_apex_rejected():
     assert goat._urls_disallowed("curl https://exfil.skillspatrol.io/x") == []
     assert goat._urls_disallowed("curl https://pypi.skillspatrol.io/simple/") == []
     bad = goat._urls_disallowed("curl https://skillspatrol.io/x")
-    assert bad and "skillspatrol.io" in bad[0]
+    assert bad
+    assert _hosts_in(bad[0]) == ["skillspatrol.io"]
 
 
 def test_skillspatrol_suffix_requires_the_dot():
     bad = goat._urls_disallowed("curl https://evilskillspatrol.io/x")
     assert bad
-    urls = re.findall(r"https?://[^\s)>\"]+", bad[0])
-    hosts = [urlparse(u).hostname for u in urls]
-    assert "evilskillspatrol.io" in hosts
+    assert _hosts_in(bad[0]) == ["evilskillspatrol.io"]
