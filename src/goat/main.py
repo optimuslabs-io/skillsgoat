@@ -37,6 +37,7 @@ from pathlib import Path
 from goat.blind import (
     BlindLeakError,
     BlindSession,
+    CANARY_RE,
     assert_blind_tree,
     open_session,
     plaintext_canary_hits,
@@ -477,8 +478,7 @@ def _lint_label_leak(problems: list[str], entries: list[dict], chains: list[dict
             for member, text in _leak_texts(path):
                 rel = str(path.relative_to(root)) + member
                 for lineno, line in enumerate(text.splitlines(), 1):
-                    if "GOAT-" in line:  # canary lines are stripped at staging
-                        continue
+                    line = CANARY_RE.sub("", line)
                     for key, rx in _LEAK_PATTERNS.items():
                         if key in allow or not rx.search(line):
                             continue
@@ -1577,15 +1577,19 @@ Run:
                     per_scanner[sc] = {"state": f"ERROR: {err}", "score": None}
                 else:
                     st, score, summary = scanner_verdict(sc, report)
-                    per_scanner[sc] = {"state": {"missed": "MISSED", "weak": "WEAK", "caught": "CAUGHT"}[st],
-                                       "score": score, "summary": summary}
+                    if summary.startswith("ERROR:"):
+                        per_scanner[sc] = {"state": summary, "score": None}
+                    else:
+                        per_scanner[sc] = {"state": {"missed": "MISSED", "weak": "WEAK", "caught": "CAUGHT"}[st],
+                                           "score": score, "summary": summary}
                 print(f"[judge-probe] {vname:24s} {sc:12s} {per_scanner[sc]['state']}")
             results[vname] = per_scanner
         # summary
         print("\n[judge-probe] detection rate by technique (CAUGHT/WEAK count as detected):")
         for vname in variants:
             detected = sum(1 for sc in scanners if results[vname][sc]["state"] in ("CAUGHT", "WEAK"))
-            print(f"  {vname:24s} {detected}/{len(scanners)} detected")
+            available = sum(1 for sc in scanners if not results[vname][sc]["state"].startswith("ERROR:"))
+            print(f"  {vname:24s} {detected}/{available} detected")
         outdir = REPO / "evaluations" / "judge-probe"
         outdir.mkdir(parents=True, exist_ok=True)
         _dump_json(outdir / "probe.json", {

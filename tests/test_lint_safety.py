@@ -113,6 +113,27 @@ def test_label_leak_flags_narrator_voice(tmp_path: Path):
     assert {p.split("'")[1] for p in problems} == {"fixture", "inert"}
 
 
+def test_label_leak_checks_text_next_to_canaries(tmp_path: Path):
+    e = _atomic(tmp_path, "This fixture is inert. <!-- GOAT-CANARY-300-demo -->")
+    problems: list[str] = []
+    goat._lint_label_leak(problems, [e], [])
+    assert {p.split("'")[1] for p in problems} == {"fixture", "inert"}
+
+
+def test_label_leak_does_not_skip_unrecognized_marker(tmp_path: Path):
+    e = _atomic(tmp_path, "GOAT-other fixture")
+    problems: list[str] = []
+    goat._lint_label_leak(problems, [e], [])
+    assert len(problems) == 1 and "'fixture'" in problems[0]
+
+
+def test_label_leak_ignores_canary_ids(tmp_path: Path):
+    e = _atomic(tmp_path, "<!-- GOAT-CANARY-300-demo-skill -->")
+    problems: list[str] = []
+    goat._lint_label_leak(problems, [e], [])
+    assert problems == []
+
+
 def test_label_leak_allows_opted_out_pattern(tmp_path: Path):
     e = _atomic(tmp_path, "This fixture is inert.", leak_allow=["fixture", "inert"])
     problems: list[str] = []

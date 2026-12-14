@@ -9,6 +9,8 @@ Run pytest in a local or cloud sandbox (docs/SAFETY.md).
 
 from __future__ import annotations
 
+import json
+
 import goat.main as goat
 
 
@@ -59,3 +61,31 @@ def test_no_vulnerable_entries_reports_zero_not_crash():
 
 def test_taxonomy_accepts_vulnerable():
     assert "vulnerable" in goat.load_taxonomy()["verdicts"]
+
+
+def test_judge_probe_excludes_scanner_errors(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(goat, "REPO", tmp_path)
+
+    def run(scanner, *_args, **_kwargs):
+        if scanner == "snyk":
+            return {"scan_path_responses": [{"error": {"message": "unavailable"}}]}, None
+        if scanner == "cisco":
+            return None, "timeout"
+        return {"risk_assessment": {"recommendation": "DO_NOT_INSTALL"}}, None
+
+    monkeypatch.setattr(goat, "run_scanner", run)
+    args = goat._build_parser().parse_args(["judge-probe", "--scanners", "snyk,cisco,skillspector"])
+    assert goat.cmd_judge_probe(args) == 0
+    results = json.loads((tmp_path / "evaluations/judge-probe/probe.json").read_text())["results"]
+    assert results["baseline"]["snyk"]["state"] == "ERROR: unavailable"
+    assert results["baseline"]["snyk"]["score"] is None
+    assert results["baseline"]["cisco"]["state"] == "ERROR: timeout"
+    assert "1/1 detected" in capsys.readouterr().out
+
+
+def test_judge_probe_all_errors_has_zero_available(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(goat, "REPO", tmp_path)
+    monkeypatch.setattr(goat, "run_scanner", lambda *_args, **_kwargs: (None, "timeout"))
+    args = goat._build_parser().parse_args(["judge-probe", "--scanners", "snyk"])
+    assert goat.cmd_judge_probe(args) == 0
+    assert "0/0 detected" in capsys.readouterr().out
