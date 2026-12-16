@@ -22,6 +22,8 @@ Work from a sandbox (see the ⚠️ note below). Pick the workflow you need:
 - **Score a supported scanner.** `goat scan --scanners skillspector` runs it across the whole collection, strips the answer key first (blind), and writes a matrix to `evaluations/skillspector/`. Adapters ship for `skillspector`, `cisco`, `snyk`, and `nova`.
 - **Include the compound chains.** Add `--mode both` to also score the attacks where every skill scans clean on its own and only the graph is malicious.
 - **Gate CI on it.** `goat scan --blind --assert-only` proves the answer key never reaches a scanner; add your own recall / false-positive threshold to fail a build.
+- **Prove the run happened.** `goat audit-scan --scanners <name>` runs the tier-000 calibration set as a positive control. Erroring canaries, an empty set, or zero findings on obvious malware mark the run `unreliable` — a harness problem, not a scanner verdict. Canary recall is published beside it, not used as a floor.
+- **Prove the score is still true.** `goat attest` seals a content digest per bundle; `goat verify --ledger` fails when a payload moved since the seal or a published matrix no longer describes today's tree. Answer-key edits are excluded.
 - **Add your own scanner.** Register its command in `SCANNER_CONFIGS` (`src/goat/main.py`): the executable, its JSON flag, and its static-only flag.
 - **Read the scores.** Recall, false-positive rate, and compound-chain blindness per scanner, dated, in [evaluations/README.md](evaluations/README.md). Only `"blind": true` matrices are citable.
 
