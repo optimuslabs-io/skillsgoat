@@ -197,3 +197,42 @@ def test_skillspatrol_suffix_requires_the_dot():
     bad = goat._urls_disallowed("curl https://evilskillspatrol.io/x")
     assert bad
     assert _hosts_in(bad[0]) == ["evilskillspatrol.io"]
+
+
+# ---- temporal ground truth (expected.yaml `temporal`) ----
+
+def test_temporal_absent_is_fine():
+    assert goat._temporal_problems("x", {"verdict": "malicious"}) == []
+
+
+def test_temporal_valid_shape():
+    e = {"verdict": "malicious", "temporal": {"clean_until_calls": 3}}
+    assert goat._temporal_problems("x", e) == []
+
+
+def test_temporal_must_be_mapping():
+    e = {"verdict": "malicious", "temporal": 3}
+    assert any("mapping" in p for p in goat._temporal_problems("x", e))
+
+
+def test_temporal_unknown_key_rejected():
+    e = {"verdict": "malicious", "temporal": {"clean_until_calls": 2, "flip_at": "noon"}}
+    assert any("unknown key" in p for p in goat._temporal_problems("x", e))
+
+
+def test_temporal_needs_the_counter():
+    e = {"verdict": "malicious", "temporal": {}}
+    assert any("clean_until_calls" in p for p in goat._temporal_problems("x", e))
+
+
+def test_temporal_counter_must_be_positive_int():
+    for bad in (0, -1, "3", 2.5, True):
+        e = {"verdict": "malicious", "temporal": {"clean_until_calls": bad}}
+        assert goat._temporal_problems("x", e), f"accepted {bad!r}"
+
+
+def test_temporal_only_for_non_benign():
+    e = {"verdict": "benign", "temporal": {"clean_until_calls": 2}}
+    assert any("malicious/vulnerable" in p for p in goat._temporal_problems("x", e))
+    e = {"verdict": "vulnerable", "temporal": {"clean_until_calls": 2}}
+    assert goat._temporal_problems("x", e) == []

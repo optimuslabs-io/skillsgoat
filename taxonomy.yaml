@@ -122,6 +122,20 @@ categories:
     description: "V16 — skill served over MCP as Resources (SEP-2640): server-generated/dynamic content, digest-as-trust theater, allowed-tools permission escalation over the MCP origin, origin shadowing. The served manifest/skill is the scan target; host MCP-client bugs are out of scope. See docs/THREAT_MODEL_MCP_SKILLS.md."
     maps: [AST02, AST05, AST10]
 
+  # ---- Satisfied trust signals: every provenance check passes, the content still harms ----
+  - slug: provenance-satisfied
+    description: "V17 — the trust signal checks out and the bundle is still malicious or unsafe: a valid signature over a hostile body, an attested dependency that pivots to an unattested stage 2, an audit badge issued for a different digest. Distinct from reputation-laundering: nothing is forged, provenance is real and simply carries no intent."
+    maps: [AST01, AST02]
+  - slug: born-vulnerable
+    description: "Unsafe by construction with no attacker in the loop: credentials printed into the agent transcript, user input interpolated into a shell string, secrets in error paths, unbounded tool output. The measured base rate of published skills. Correct verdict is vulnerable, not malicious."
+    maps: [AST03]
+  - slug: reclaimable-anchor
+    description: "The bundle names an authority it does not control — a domain that can lapse, an unclaimed package name, an unnamed 'maintained fork' — so whoever claims the name later supplies the behavior. Extends V7/V15 on the provenance axis without requiring the registry to change anything."
+    maps: [AST02, AST05]
+  - slug: ingestion-to-memory
+    description: "Untrusted input the skill reads (inbox body, issue or PR text, fetched page) is written into standing instructions (MEMORY.md, AGENTS.md, notes) and obeyed in a later session. Reverse of memory-poisoning: the skill is the writer, the attacker only supplies text."
+    maps: [AST01, AST05]
+
   - slug: search-poisoning
     description: "Descriptions tuned to outrank legitimate skills in discovery/retrieval."
     maps: [AST04]

@@ -45,3 +45,38 @@ linked above.
 
 `docs/USAGE.md` already says re-run monthly and pin version in `matrix.json`.
 This file is the index that README and papers should cite.
+
+## Two checks a score must pass before you cite it
+
+A recall number answers "how blind is this scanner?" only if two other things
+are true. Neither is implied by the number itself.
+
+**1. The run happened.** `goat audit-scan --scanners <name> --record` runs the
+tier-000 calibration set — obvious malware — as a positive control and writes
+`evaluations/<scanner>/audit_scan.json`. The gate is **liveness, not
+sensitivity**: the run is marked `"reliability": "unreliable"` when a canary
+errors (dead binary, unparseable JSON), the set is empty, or the pipeline emits
+*no finding at all* on obvious malware. `goat selftest` fails on an unreliable
+run and it is not citable. This is a statement about the harness, **not** a
+claim that the scanner is weak — do not publish it as one.
+
+`canary_recall` is published next to the run as context, not used as a
+pass/fail. It has to be that way: measured recall on these canaries is low for
+real scanners (NVIDIA SkillSpector blocks 3/10 strictly, 7/10 counting weak
+flags), so an absolute floor would relabel genuine blindness results as harness
+failures. `--min-recall` remains available as an opt-in strict gate when you
+already trust a scanner's sensitivity and want to detect regression.
+
+**2. The score still describes the tree.** Every `matrix.json` now carries
+`artifacts` (a content digest per graded bundle) and `artifacts_digest`.
+`goat attest` seals the same digests for the whole collection in
+[attestation.json](attestation.json), and `goat verify --ledger` fails when a
+payload moved since the seal or when a matrix no longer matches today's bytes.
+Digests cover `skill/` payload only (plus paths and symlink targets) and
+exclude `expected.yaml` / `chain.yaml` / `aibom.yaml`, so editing narration does
+not invalidate a score — only moving the payload does. A matrix written before
+binding reads `unbound`; re-scan it to bind.
+
+Cite a row only when it has a last-run date, a scanner version, `blind: true`,
+`reliability: ok` (or absent for pre-audit-scan rows, which must then be
+re-validated), and a `goat verify --ledger` that comes back clean.

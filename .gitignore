@@ -8,6 +8,7 @@ evaluations/*/report.json
 evaluations/*/*.json
 !evaluations/*/matrix.json
 !evaluations/*/chains.json
+!evaluations/*/audit_scan.json
 
 # In-house scanner runs
 evaluations/optimus/

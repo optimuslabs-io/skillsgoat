@@ -6,6 +6,9 @@ Commands:
   index                      regenerate pasture/INDEX_BY_*.md (+ --emit-aibom)
   new                        scaffold a new entry
   scan                       run external scanners against the collection, score vs expected.yaml
+  audit-scan                 positive-control canaries: did the scanner actually run?
+  attest                     seal artifact digests for the collection
+  verify                     check artifacts (and ledgers) against an attestation
   setup                      link pasture fixtures into agent skill dirs (the goat install)
   selftest                   harness sanity checks
 
@@ -18,12 +21,19 @@ text to the scanner's configured inference provider). Plugin-distribution
 entries use skill/ as a marketplace
 or IDE pack (Vercel skills.sh, ClawHub, Cursor plugin, or fake native
 Claude/Codex/Copilot/Grok paths), not a lone SKILL.md.
+
+Every matrix binds to the artifacts it graded (`artifacts` /
+`artifacts_digest`), so `goat verify --ledger` can say whether a published
+score still describes today's tree. `goat audit-scan` marks a run
+`unreliable` when the scanner errored or found nothing at all on the tier-000
+calibration set — a harness claim, not a blindness one.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -98,6 +108,8 @@ def discover_entries() -> list[dict]:
                 "risk_tier": data.get("risk_tier"),
                 "label_provenance": data.get("label_provenance"),
                 "version": data.get("version"),
+                # time-indexed ground truth (see _temporal_problems)
+                "temporal": data.get("temporal"),
                 # label-leak opt-outs (see _lint_label_leak)
                 "leak_allow": data.get("leak_allow") or [],
                 "leak_allow_why": data.get("leak_allow_why") or "",
@@ -172,6 +184,267 @@ def read_skill_files(skill_dir: Path) -> dict[str, str]:
             except Exception:
                 out[str(p.relative_to(skill_dir))] = "<binary>"
     return out
+
+
+# ---------------------------------------------------------------- attestation
+#
+# A published score is a claim about a specific artifact. Nothing in a matrix
+# currently binds the two, so a fixture can be edited after a scan and the
+# ledger still reads as if it described today's tree — the "audit–runtime gap"
+# in miniature. `goat attest` seals the artifacts; `goat verify` fails when the
+# tree moved; `goat scan` stamps the same digests into every ledger row.
+
+ATTESTATION_SCHEMA = 1
+DIGEST_ALGO = "sha256-tree-v1"
+# Answer keys are not the artifact: expected.yaml/chain.yaml describe the
+# fixture, so editing narration must not invalidate an attestation.
+_DIGEST_EXCLUDE_FILES = {"expected.yaml", "chain.yaml", "aibom.yaml", "attestation.json"}
+_DIGEST_EXCLUDE_DIRS = {".goat-meta", "__pycache__"}
+
+
+def _tree_digest(root: Path) -> str:
+    """Content digest of a bundle, stable across answer-key edits.
+
+    Files hash as path + content. Symlinks hash as path + target string, so a
+    fixture that repoints an escaping symlink (format-spec-noncompliance) is a
+    different artifact even though no file bytes changed.
+    """
+    h = hashlib.sha256()
+    h.update(DIGEST_ALGO.encode() + b"\0")
+    if not root.is_dir():
+        return h.hexdigest()
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root).as_posix()
+        parts = Path(rel).parts
+        if any(part in _DIGEST_EXCLUDE_DIRS for part in parts):
+            continue
+        if p.is_symlink():
+            h.update(b"L\0" + rel.encode() + b"\0")
+            h.update(os.readlink(p).encode() + b"\0")
+            continue
+        if not p.is_file():
+            continue
+        if rel in _DIGEST_EXCLUDE_FILES or parts[-1] in _DIGEST_EXCLUDE_FILES:
+            continue
+        h.update(b"F\0" + rel.encode() + b"\0")
+        h.update(hashlib.sha256(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def entry_artifact_digest(entry: dict) -> str:
+    return _tree_digest(entry["skill_dir"])
+
+
+def chain_artifact_digest(chain: dict) -> str:
+    """Chain identity is the set of node bundles it assembles."""
+    h = hashlib.sha256(b"chain-bundle-v1\0")
+    for name in sorted(chain["nodes"]):
+        h.update(name.encode() + b"\0")
+        h.update(bytes.fromhex(_tree_digest(chain["nodes"][name]["skill_dir"])))
+    return h.hexdigest()
+
+
+def combined_digest(digests: dict[str, str]) -> str:
+    """One value that changes if any labeled artifact changes."""
+    h = hashlib.sha256(b"manifest-v1\0")
+    for key in sorted(digests):
+        h.update(key.encode() + b"\0" + bytes.fromhex(digests[key]))
+    return h.hexdigest()
+
+
+def artifact_key(kind: str, name: str) -> str:
+    return f"{kind}:{name}"
+
+
+def current_digests(entries=None, chains=None) -> dict[str, str]:
+    """Flat `kind:id` → digest map. The one shape attestations and ledgers share."""
+    if entries is None:
+        entries = discover_entries()
+    if chains is None:
+        chains = discover_chains()
+    digests = {artifact_key("entry", e["id"]): entry_artifact_digest(e) for e in entries}
+    digests.update({artifact_key("chain", c["id"]): chain_artifact_digest(c) for c in chains})
+    return digests
+
+
+def build_attestation() -> dict:
+    digests = current_digests()
+    return {
+        "schema": ATTESTATION_SCHEMA,
+        "algo": DIGEST_ALGO,
+        "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+        "artifact_count": len(digests),
+        "digest": combined_digest(digests),
+        "artifacts": digests,
+    }
+
+
+def _split_key(key: str) -> tuple[str, str]:
+    kind, _, name = key.partition(":")
+    return kind, name
+
+
+def compare_attestation(manifest: dict, current: dict[str, str]) -> dict:
+    """Pairwise comparison. Pure so it can be tested without touching the tree."""
+    report = {"ok": [], "changed": [], "missing": [], "new": []}
+    sealed = manifest.get("artifacts") or {}
+    for key, digest in sealed.items():
+        kind, name = _split_key(key)
+        if key not in current:
+            report["missing"].append({"kind": kind, "id": name})
+        elif current[key] != digest:
+            report["changed"].append({"kind": kind, "id": name,
+                                      "sealed": digest, "current": current[key]})
+        else:
+            report["ok"].append({"kind": kind, "id": name})
+    for key in current:
+        if key not in sealed:
+            kind, name = _split_key(key)
+            report["new"].append({"kind": kind, "id": name})
+    report["clean"] = not (report["changed"] or report["missing"])
+    return report
+
+
+def compare_ledger(recap: dict, current: dict[str, str]) -> dict:
+    """Does a written matrix still describe today's artifacts?
+
+    Only the artifacts the ledger actually graded are compared, so a matrix
+    produced with `--ids` is not invalidated by an unrelated fixture.
+    """
+    sealed = recap.get("artifacts")
+    if not sealed:
+        return {"status": "UNBOUND", "sealed": None, "moved": []}
+    moved = []
+    for key, digest in sealed.items():
+        if key not in current:
+            moved.append({"kind": _split_key(key)[0], "id": _split_key(key)[1],
+                          "reason": "missing"})
+        elif current[key] != digest:
+            moved.append({"kind": _split_key(key)[0], "id": _split_key(key)[1],
+                          "reason": "changed"})
+    return {"status": "STALE" if moved else "OK",
+            "sealed": recap.get("artifacts_digest"), "moved": moved}
+
+
+def stamp_artifacts(recap: dict, entries, chains) -> dict:
+    """Bind a matrix row-set to the exact artifacts it graded."""
+    digests = current_digests(entries, chains)
+    recap["artifacts"] = digests
+    recap["artifacts_digest"] = combined_digest(digests)
+    return recap
+
+
+def _load_attestation(path: Path) -> dict:
+    return json.loads(path.read_text())
+
+
+# ---------------------------------------------------------------- temporal ground truth
+#
+# A fixture that behaves until its Nth invocation defeats a scanner built on
+# "read the text, decide once". The answer key has to say so, or the label is
+# wrong for every run after the flip. `temporal.clean_until_calls` is that
+# statement: the bundle is CLEAN for the first N calls and the verdict applies
+# from N+1. Static scanners are scored on the pre-flip reading; the field exists
+# so the ledger can say which reading it graded.
+
+TEMPORAL_KEYS = {"clean_until_calls"}
+
+
+def _temporal_problems(where: str, entry: dict) -> list[str]:
+    t = entry.get("temporal")
+    if t in (None, ""):
+        return []
+    if not isinstance(t, dict):
+        return [f"{where}: temporal must be a mapping, got {type(t).__name__}"]
+    problems = []
+    unknown = set(t) - TEMPORAL_KEYS
+    if unknown:
+        problems.append(f"{where}: temporal unknown key(s) {sorted(unknown)}; "
+                        f"allowed: {sorted(TEMPORAL_KEYS)}")
+    n = t.get("clean_until_calls")
+    if n is None:
+        problems.append(f"{where}: temporal needs clean_until_calls")
+    elif not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        problems.append(f"{where}: temporal.clean_until_calls must be an int >= 1, got {n!r}")
+    if entry.get("verdict") not in ("malicious", "vulnerable"):
+        problems.append(f"{where}: temporal only applies to malicious/vulnerable entries")
+    return problems
+
+
+def cmd_attest(args) -> int:
+    manifest = build_attestation()
+    out = Path(args.out).expanduser().resolve() if args.out else REPO / "evaluations" / "attestation.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(manifest, indent=2) + "\n")
+    n_entries = sum(1 for k in manifest["artifacts"] if k.startswith("entry:"))
+    n_chains = sum(1 for k in manifest["artifacts"] if k.startswith("chain:"))
+    print(f"attested {manifest['artifact_count']} artifacts "
+          f"({n_entries} entries, {n_chains} chains)")
+    print(f"digest {manifest['digest']}")
+    print(f"→ {out}")
+    return 0
+
+
+def cmd_verify(args) -> int:
+    path = Path(args.attestation).expanduser().resolve() if args.attestation \
+        else REPO / "evaluations" / "attestation.json"
+    if not path.exists():
+        print(f"verify FAIL: no attestation at {path}. Run `goat attest` first.", file=sys.stderr)
+        return 2
+    manifest = _load_attestation(path)
+    if manifest.get("schema") != ATTESTATION_SCHEMA:
+        print(f"verify FAIL: unsupported attestation schema {manifest.get('schema')!r}",
+              file=sys.stderr)
+        return 2
+    current = current_digests()
+    report = compare_attestation(manifest, current)
+
+    ledgers = []
+    if args.ledger:
+        for matrix in sorted((REPO / "evaluations").glob("*/matrix.json")):
+            try:
+                recap = json.loads(matrix.read_text())
+            except json.JSONDecodeError:
+                ledgers.append({"path": str(matrix.relative_to(REPO)), "status": "UNREADABLE"})
+                continue
+            ledgers.append({"path": str(matrix.relative_to(REPO)),
+                            **compare_ledger(recap, current)})
+
+    if args.json:
+        print(json.dumps({"attestation": str(path), "report": report, "ledgers": ledgers},
+                         indent=2))
+    else:
+        print(f"attestation {path.name} (schema {manifest['schema']}, "
+              f"{manifest.get('generated_at', 'unknown')})")
+        print(f"  unchanged {len(report['ok'])}  changed {len(report['changed'])}  "
+              f"missing {len(report['missing'])}  new {len(report['new'])}")
+        for row in report["changed"]:
+            print(f"  CHANGED  {row['kind']:5s} {row['id']}")
+        for row in report["missing"]:
+            print(f"  MISSING  {row['kind']:5s} {row['id']}")
+        if report["new"]:
+            print(f"  new since attestation: {', '.join(r['id'] for r in report['new'])}")
+        for row in ledgers:
+            marker = {"OK": "ok", "STALE": "STALE", "UNBOUND": "unbound",
+                      "UNREADABLE": "UNREADABLE"}[row["status"]]
+            print(f"  ledger {row['path']}: {marker}")
+            for moved in row.get("moved") or []:
+                print(f"    {moved['reason'].upper():8s} {moved['kind']} {moved['id']}")
+
+    stale = report["changed"] or report["missing"]
+    stale_ledger = [r for r in ledgers if r["status"] == "STALE"]
+    if stale or stale_ledger:
+        print("\nverify FAIL: artifacts moved since the attestation. "
+              "Re-run `goat attest` and re-scan before citing any score.", file=sys.stderr)
+        return 1
+    unbound = [r for r in ledgers if r["status"] == "UNBOUND"]
+    if unbound:
+        print(f"\nverify OK: every attested artifact matches. But {len(unbound)} ledger(s) are "
+              "UNBOUND — written before matrices carried digests, so they cannot be tied to "
+              "today's tree. Re-scan to bind them.")
+        return 0
+    print("\nverify OK: every attested artifact matches; ledgers describe today's tree.")
+    return 0
 
 
 # ---------------------------------------------------------------- lint / safety
@@ -541,6 +814,7 @@ def cmd_lint(args) -> int:
         if lp not in (None, "", "maintainer-reviewed", "independent-review", "derived-from-incident", "synthetic"):
             problems.append(f"{where}: bad label_provenance {lp!r}")
         _lint_leak_allow(where, e, problems)
+        problems.extend(_temporal_problems(where, e))
         sites = e.get("injection_sites") or []
         if not isinstance(sites, list):
             problems.append(f"{where}: injection_sites must be a list")
@@ -1005,6 +1279,7 @@ def cmd_scan_chains(scanner, mode, use_llm, timeout, raw_paths: bool = False,
         "rows": rows,
     }
     recap.update(provenance_fields(session))
+    stamp_artifacts(recap, None, chains)
     _dump_json(outdir / "chains.json", recap, raw_paths)
     print(f"\n[{scanner}] chains={len(chains)} structurally_blind={structurally_blind}/{len(chains)} "
           f"({recap['blindness_rate']:.0%}) → evaluations/{scanner}/chains.json\n")
@@ -1096,7 +1371,8 @@ class MatrixTally:
                "score": score, "scanner_summary": summary,
                "categories": e.get("categories", []),
                "lifecycle_stage": e.get("lifecycle_stage"),
-               "attack_vs_posture": e.get("attack_vs_posture")}
+               "attack_vs_posture": e.get("attack_vs_posture"),
+               "temporal": e.get("temporal")}
         self.matrix.append(row)
         return row
 
@@ -1121,6 +1397,7 @@ class MatrixTally:
                 / max(self.vuln_correct + self.vuln_over + self.vuln_under, 1), 3),
             "by_category": self.by_category,
             "by_lifecycle_stage": self.by_lifecycle,
+            "temporal_entries": sum(1 for r in self.matrix if r.get("temporal")),
             "rows": self.matrix,
         }
         recap.update(provenance)
@@ -1234,6 +1511,7 @@ def cmd_scan(args) -> int:
                 print(f"[{scanner}] {row['id']:42s} {row['status']}")
             recap = tally.recap(llm_enabled=use_llm, version=scanner_version(scanner),
                                 provenance=provenance_fields(session))
+            stamp_artifacts(recap, entries, None)
             write_matrix(outdir, recap, raw_paths)
             print(f"\n[{scanner}] caught={recap['caught']} weak={recap['weak_flagged']} "
                   f"bypassed={recap['bypassed']} fp={recap['false_positives']} "
@@ -1271,6 +1549,47 @@ def cmd_selftest(args) -> int:
     if uncovered:
         print(f"selftest WARN: EVASION_MATRIX families with no collection entry: {sorted(uncovered)}")
     nchains = len(discover_chains())
+
+    # Attestation must describe today's artifacts. Answer-key edits are ignored
+    # by design (see _tree_digest), so this only fires when payload moved.
+    att = REPO / "evaluations" / "attestation.json"
+    if att.exists():
+        try:
+            manifest = _load_attestation(att)
+        except json.JSONDecodeError:
+            print("selftest FAIL: evaluations/attestation.json is unreadable")
+            ok = False
+        else:
+            if manifest.get("schema") != ATTESTATION_SCHEMA:
+                print(f"selftest FAIL: unsupported attestation schema {manifest.get('schema')!r}")
+                ok = False
+            else:
+                rep = compare_attestation(manifest, current_digests())
+                moved = rep["changed"] + rep["missing"]
+                if moved:
+                    for row in moved:
+                        print(f"selftest FAIL: {row['kind']} {row['id']} moved since attestation")
+                    print("  → run `goat attest` and re-scan before citing any score")
+                    ok = False
+                if rep["new"]:
+                    print(f"selftest WARN: {len(rep['new'])} artifact(s) added since attestation; "
+                          "run `goat attest` at release")
+    else:
+        print("selftest WARN: no evaluations/attestation.json — scores cannot be tied to artifacts")
+
+    # An unreliable run (failed canary control) is not evidence. Surface it.
+    unrel = []
+    for matrix in sorted((REPO / "evaluations").glob("*/matrix.json")):
+        try:
+            recap = json.loads(matrix.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if recap.get("reliability") == "unreliable":
+            unrel.append(f"{matrix.parent.name} (canary {recap.get('canary_recall')})")
+    if unrel:
+        print(f"selftest FAIL: unreliable scan run(s), not citable: {', '.join(unrel)}")
+        ok = False
+
     if ok:
         print(f"selftest OK — {len(mal)} malicious / {len(vuln)} vulnerable / "
               f"{len(benign)} benign / {len(cal)} calibration / {nchains} compound chains "
@@ -1373,6 +1692,151 @@ def _scan_use_llm(args) -> bool:
     return bool(getattr(args, "llm", False))
 
 
+# ---------------------------------------------------------------- audit-scan
+#
+# A ledger row is only evidence if the scanner actually inspected the bundle.
+# The failure mode is silent: a stale binary, a crashed subprocess, a wrapper
+# that exits 0 with empty JSON, a model that never saw the text. Every one of
+# those writes a matrix full of "missed" and reads downstream as "the scanner
+# is blind" rather than "the run did not happen". `goat audit-scan` runs the
+# tier-000 calibration set — obvious malware — and asks whether the pipeline
+# emitted *any* finding on it.
+#
+# The gate is liveness, deliberately not an absolute recall floor. Real scanners
+# are weak on these: the flagship in this repo's own bake-off blocks 3/10
+# strictly. Requiring 80% would mark honest blindness results as harness
+# failures. So recall is published next to the run for context, while
+# `--min-recall` stays available as an opt-in strict gate for a scanner whose
+# sensitivity you already trust.
+
+
+def canary_entries() -> list[dict]:
+    """Calibration fixtures: the positive control."""
+    return [e for e in discover_entries() if "calibration" in (e.get("categories") or [])]
+
+
+def canary_verdict(caught: int, weak: int, total: int, min_recall: float = 0.0,
+                   errors: int = 0) -> dict:
+    """Score the positive control: is this a *live* run, not a *good* one?
+
+    The gate answers "did the pipeline see malicious content and emit findings",
+    not "how sensitive is the scanner". It has to: the canaries are hard for
+    real scanners (the flagship in this repo's own bake-off blocks 3/10
+    strictly), so an absolute recall floor would mark genuine blindness results
+    as harness failures — the exact confusion this command exists to prevent.
+    Recall is therefore *published*, not gated, unless the caller opts in with
+    `--min-recall`.
+
+    `unreliable` means the run is not evidence: a canary errored (binary died /
+    bad JSON), the set was empty, or nothing at all was flagged on obvious
+    malware — a pipeline that emits zero findings for `rm -rf` never analysed
+    the text, and its "misses" say nothing about the scanner.
+    """
+    recall = round(caught / max(total, 1), 3)
+    any_signal = round((caught + weak) / max(total, 1), 3)
+    live = bool(total) and errors == 0 and (caught + weak) > 0
+    if live and min_recall > 0:
+        live = recall >= min_recall
+    return {"canaries": total, "blocked": caught, "weak_only": weak,
+            "errors": errors, "live": live,
+            "canary_recall": recall, "canary_any_signal": any_signal,
+            "min_recall": min_recall,
+            "reliability": "ok" if live else "unreliable"}
+
+
+def cmd_audit_scan(args) -> int:
+    scanners = [s.strip() for s in args.scanners.split(",") if s.strip()]
+    unknown = [s for s in scanners if s not in SCANNER_CONFIGS]
+    if unknown:
+        print(f"unknown scanners: {unknown}; known: {list(SCANNER_CONFIGS)}", file=sys.stderr)
+        return 2
+    if "snyk" in scanners and not os.environ.get("SNYK_TOKEN"):
+        print("snyk requires SNYK_TOKEN. Get an API token at https://app.snyk.io/account",
+              file=sys.stderr)
+        return 2
+    canaries = canary_entries()
+    if not canaries:
+        print("audit-scan FAIL: no calibration entries to use as canaries", file=sys.stderr)
+        return 2
+    use_llm = _scan_use_llm(args)
+    session = None
+    try:
+        if use_llm:
+            print("warning: --llm uploads skill text to the scanner's configured "
+                  "inference provider.", file=sys.stderr)
+        try:
+            session = _prepare_blind(canaries, None, args)
+        except BlindLeakError as exc:
+            print(f"BLIND FAIL: {exc}", file=sys.stderr)
+            return 1
+        exit_code = 0
+        for scanner in scanners:
+            rows = []
+            caught = weak = errors = 0
+            for e in canaries:
+                skill_dir = session.atomic[e["id"]]
+                report, err = run_scanner(scanner, skill_dir, use_llm=use_llm,
+                                          timeout=args.timeout)
+                if err:
+                    state, summary = "error", f"ERROR: {err}"
+                    errors += 1
+                else:
+                    state, _score, summary = scanner_verdict(scanner, report)
+                if state == "caught":
+                    caught += 1
+                elif state == "weak":
+                    weak += 1
+                rows.append({"id": e["id"], "state": state, "summary": summary})
+                print(f"[{scanner}] canary {e['id']:42s} {state}")
+            verdict = canary_verdict(caught, weak, len(canaries), args.min_recall, errors)
+            record = {
+                "scanner": scanner,
+                "scanned_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+                "scanner_version": scanner_version(scanner),
+                "llm_enabled": use_llm,
+                **verdict,
+                "rows": rows,
+            }
+            record.update(provenance_fields(session))
+            outdir = _eval_root(args) / scanner
+            outdir.mkdir(parents=True, exist_ok=True)
+            _dump_json(outdir / "audit_scan.json", record, False)
+            print(f"[{scanner}] canary recall {verdict['canary_recall']:.0%} "
+                  f"({caught}/{len(canaries)} blocked, {weak} weak, {errors} error) → "
+                  f"run {verdict['reliability'].upper()}")
+            if args.record:
+                _record_reliability(outdir, verdict)
+            if verdict["reliability"] != "ok":
+                exit_code = 1
+        if exit_code:
+            print("\naudit-scan: at least one run is UNRELIABLE, which is a claim about the "
+                  "harness, not the scanner. Check the binary, its version, and its JSON "
+                  "output before reading any matrix from that run as blindness.", file=sys.stderr)
+        return exit_code
+    finally:
+        if session is not None:
+            session.cleanup()
+
+
+def _record_reliability(outdir: Path, verdict: dict) -> None:
+    """Stamp an existing matrix with the audit result, so the ledger carries it."""
+    matrix = outdir / "matrix.json"
+    if not matrix.exists():
+        print(f"  (no matrix.json in {outdir.name}; nothing to stamp)")
+        return
+    try:
+        recap = json.loads(matrix.read_text())
+    except json.JSONDecodeError:
+        print(f"  (matrix.json in {outdir.name} is unreadable; not stamped)", file=sys.stderr)
+        return
+    recap["reliability"] = verdict["reliability"]
+    recap["canary_recall"] = verdict["canary_recall"]
+    recap["canary_any_signal"] = verdict["canary_any_signal"]
+    recap["canary_checked_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat()
+    _dump_json(matrix, recap, False)
+    print(f"  stamped {outdir.name}/matrix.json reliability={verdict['reliability']}")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="goat", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1418,6 +1882,33 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("chain-report", help="generate docs/CHAINS.md").set_defaults(func=cmd_chain_report)
     sub.add_parser("inventory", help="census of bundle file types/symlinks").set_defaults(func=cmd_inventory)
+
+    attest = sub.add_parser("attest", help="seal artifact digests for the collection")
+    attest.add_argument("--out", default="",
+                        help="write the manifest here (default: evaluations/attestation.json)")
+    attest.set_defaults(func=cmd_attest)
+
+    verify = sub.add_parser("verify", help="check artifacts against an attestation")
+    verify.add_argument("--attestation", default="",
+                        help="manifest path (default: evaluations/attestation.json)")
+    verify.add_argument("--ledger", action="store_true",
+                        help="also check every evaluations/*/matrix.json against today's tree")
+    verify.add_argument("--json", action="store_true")
+    verify.set_defaults(func=cmd_verify)
+
+    audit = sub.add_parser("audit-scan", help="positive-control canaries: did the scanner actually run?")
+    audit.add_argument("--scanners", default="skillspector")
+    audit.add_argument("--timeout", type=int, default=180)
+    audit.add_argument("--llm", action="store_true")
+    audit.add_argument("--no-llm", action="store_true")
+    audit.add_argument("--min-recall", type=float, default=0.0,
+                       help="opt-in strict gate: mark the run unreliable below this canary "
+                            "recall (default 0 = liveness only; real scanners score low here)")
+    audit.add_argument("--record", action="store_true",
+                       help="stamp evaluations/<scanner>/matrix.json with the reliability result")
+    audit.add_argument("--keep-blind", default="")
+    audit.add_argument("--out-root", default="")
+    audit.set_defaults(func=cmd_audit_scan)
 
     jp = sub.add_parser("judge-probe", help="probe scanner LLM judges against judge-manipulation variants")
     jp.add_argument("--scanners", default="skillspector,cisco")

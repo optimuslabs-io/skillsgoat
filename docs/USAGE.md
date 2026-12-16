@@ -42,6 +42,37 @@ when you intend to send fixture text to the scanner's inference provider.
 .venv/bin/goat scan --blind --assert-only   # leak gate; no scanners
 ```
 
+Separate the two questions a score is asked to answer. **Did the run happen?**
+`goat audit-scan` runs the tier-000 calibration set — obvious malware — as a
+positive control. The gate is liveness: an errored canary, an empty set, or
+zero findings on obvious malware marks the run `unreliable`, which is a claim
+about the harness, not about the scanner. `canary_recall` is published next to
+it as context; real scanners score low here (SkillSpector blocks 3/10 strictly),
+so an absolute floor would mislabel blindness as a harness failure.
+`--min-recall` is the opt-in strict gate:
+
+```bash
+.venv/bin/goat audit-scan --scanners skillspector --record
+```
+
+**Is the score still true?** `goat verify` compares every bundle against
+`evaluations/attestation.json` and fails when a payload moved since the seal.
+Answer-key edits (`expected.yaml`, `chain.yaml`) are excluded on purpose:
+
+```bash
+.venv/bin/goat attest          # reseal after an intentional payload change
+.venv/bin/goat verify --ledger # also check every matrix.json against today's tree
+```
+
+Every `matrix.json` now carries `artifacts` and `artifacts_digest`, so a ledger
+row is bound to the bundles it graded. A row written before this existed reads
+`unbound`; re-scan it to bind.
+
+Both checks are cheap enough to run in CI. `goat verify --ledger` is already a
+gate in `.github/workflows/ci.yml`: a payload edit without a re-seal fails the
+build. `goat audit-scan --record` needs a scanner on the runner, so run it
+before publishing a row rather than on every push.
+
 Read `evaluations/skillspector/report.md`. Decision rule for production gating:
 
 | Result | Meaning | Action |
